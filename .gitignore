@@ -1,0 +1,33 @@
+# Internal research / planning artifacts (kept local, excluded from public hackathon repo)
+research/reactor/
+.brain_contract.json
+.brain_contract.lock
+stage0_seed.json
+HACKATHON_SCHEDULE.json
+
+# Solana / Rust / Anchor build outputs & secrets
+target/
+test-ledger/
+.anchor/
+**/*.so
+**/*-keypair.json
+id.json
+.env
+.env.*
+
+# Go build outputs
+engine/stance-server
+engine/stance-server.exe
+*.out
+
+# Node / Frontend
+node_modules/
+app/dist/
+app/.vite/
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

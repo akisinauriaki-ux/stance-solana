@@ -329,9 +329,9 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
 
   it("runs exact $150 vs $1,000 Defense test, pre-GICOT disarm, GICOT cutoff, dead-branch 100% refund & double-claim rejection", async () => {
     const now0 = await getChainTime(connection);
-    const gicotTs = now0 + 16;
-    const resolutionTs = now0 + 20;
-    const settlementTs = now0 + 22;
+    const gicotTs = now0 + 22;
+    const resolutionTs = now0 + 26;
+    const settlementTs = now0 + 28;
 
     const { pmMarket, pmPool } = await createRealPmAmmMarketAndPool(
       connection,
@@ -438,6 +438,35 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
       expect(rejected, label).to.equal(true);
     }
 
+    // Wrong SPL mint spoof attack MUST revert with InvalidCollateralMint!
+    const fakeMint = await createMint(connection, authority, authority.publicKey, null, 6);
+    const bobFakeAta = (await getOrCreateAssociatedTokenAccount(connection, authority, fakeMint, bob.publicKey)).address;
+    await mintTo(connection, authority, fakeMint, bobFakeAta, authority, 50_000_000n);
+    let wrongMintRejected = false;
+    try {
+      await program.methods
+        .armStance(new BN(888), {
+          depositU64: new BN(10_000_000),
+          yesArmed: true, yesIsLong: true, yesTier: 0, yesLeverageBps: 50_000,
+          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000,
+        })
+        .accountsStrict({
+          owner: bob.publicKey,
+          market: stanceMarket,
+          position: derivePositionPda(stanceMarket, bob.publicKey, 888),
+          ownerTokenAccount: bobFakeAta,
+          vault,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([bob])
+        .rpc();
+    } catch (e: any) {
+      wrongMintRejected = true;
+      expect(String(e)).to.include("InvalidCollateralMint");
+    }
+    expect(wrongMintRejected).to.equal(true);
+
     // User arms $150 Defense (NO Short, Fair tier=1, 5x).
     const userPosPda = derivePositionPda(stanceMarket, user.publicKey, 0);
     const userBalBefore = (await getAccount(connection, userAta)).amount;
@@ -518,6 +547,26 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
       })
       .signers([alice])
       .rpc();
+
+    // Cross-wallet theft probe: bob tries to disarm user's position -> MUST fail!
+    let stealDisarmRejected = false;
+    try {
+      await program.methods
+        .disarmStance(new BN(0))
+        .accountsStrict({
+          owner: bob.publicKey,
+          market: stanceMarket,
+          position: userPosPda,
+          ownerTokenAccount: bobAta,
+          vault,
+          tokenProgram: TOKEN_PROGRAM_ID,
+        })
+        .signers([bob])
+        .rpc();
+    } catch {
+      stealDisarmRejected = true;
+    }
+    expect(stealDisarmRejected).to.equal(true);
 
     // Bob arms $100 Dual Stance then disarms cleanly before GICOT -> 100% refund & pool rollback!
     const bobPosPda = derivePositionPda(stanceMarket, bob.publicKey, 0);

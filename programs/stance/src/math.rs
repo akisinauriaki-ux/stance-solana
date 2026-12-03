@@ -86,14 +86,17 @@ pub fn compute_ticket_payout(market: &StanceMarket, pos: &StancePosition) -> Res
     let user_wins = (long_wins && is_long) || (!long_wins && !is_long);
     if user_wins {
         let matched = mul_div_floor(risk_stake, matched_pool, my_side)?;
-        let safe = reserve_buf.checked_add(risk_stake - matched).ok_or_else(|| error!(StanceError::MathOverflow))?;
+        let unmatched = risk_stake.checked_sub(matched).ok_or_else(|| error!(StanceError::MathOverflow))?;
+        let safe = reserve_buf.checked_add(unmatched).ok_or_else(|| error!(StanceError::MathOverflow))?;
         let gain = mul_div_floor(matched, tau_e6, MICRO_SCALE as u64)?;
         let payout_u64 = safe.checked_add(matched).and_then(|v| v.checked_add(gain)).ok_or_else(|| error!(StanceError::MathOverflow))?;
         return Ok(PayoutBreakdown { payout_u64, matched_collateral_u64: matched, unmatched_refund_u64: safe, is_dead_refund: false });
     }
     let matched = mul_div_ceil(risk_stake, matched_pool, my_side)?.min(risk_stake);
-    let safe = reserve_buf.checked_add(risk_stake - matched).ok_or_else(|| error!(StanceError::MathOverflow))?;
+    let unmatched = risk_stake.checked_sub(matched).ok_or_else(|| error!(StanceError::MathOverflow))?;
+    let safe = reserve_buf.checked_add(unmatched).ok_or_else(|| error!(StanceError::MathOverflow))?;
     let loss = mul_div_ceil(matched, tau_e6, MICRO_SCALE as u64)?.min(matched);
-    let payout_u64 = safe.checked_add(matched - loss).ok_or_else(|| error!(StanceError::MathOverflow))?;
+    let net_matched = matched.checked_sub(loss).ok_or_else(|| error!(StanceError::MathOverflow))?;
+    let payout_u64 = safe.checked_add(net_matched).ok_or_else(|| error!(StanceError::MathOverflow))?;
     Ok(PayoutBreakdown { payout_u64, matched_collateral_u64: matched, unmatched_refund_u64: safe, is_dead_refund: false })
 }

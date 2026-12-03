@@ -44,24 +44,20 @@ fn mutate_slot(slot: &mut u64, val: u64, add: bool) -> Result<()> {
     Ok(())
 }
 
-fn apply_branch_pools(
-    m: &mut StanceMarket, deposit: u64,
-    y_arm: bool, y_long: bool, y_tier: u8, y_lev: u16,
-    n_arm: bool, n_short: bool, n_tier: u8, n_lev: u16, add: bool,
-) -> Result<()> {
-    if y_arm {
-        let (risk, _) = active_risk_stake(deposit, y_lev)?;
-        let (p_arr, r_arr) = if y_long { (&mut m.yes_long_pool, &mut m.yes_long_risk) } else { (&mut m.yes_short_pool, &mut m.yes_short_risk) };
-        mutate_slot(&mut p_arr[y_tier as usize], deposit, add)?;
-        mutate_slot(&mut r_arr[y_tier as usize], risk, add)?;
+fn apply_branch_pools(m: &mut StanceMarket, p: &ArmParams, add: bool) -> Result<()> {
+    if p.yes_armed {
+        let (risk, _) = active_risk_stake(p.deposit_u64, p.yes_leverage_bps)?;
+        let (p_arr, r_arr) = if p.yes_is_long { (&mut m.yes_long_pool, &mut m.yes_long_risk) } else { (&mut m.yes_short_pool, &mut m.yes_short_risk) };
+        mutate_slot(&mut p_arr[p.yes_tier as usize], p.deposit_u64, add)?;
+        mutate_slot(&mut r_arr[p.yes_tier as usize], risk, add)?;
     }
-    if n_arm {
-        let (risk, _) = active_risk_stake(deposit, n_lev)?;
-        let (p_arr, r_arr) = if n_short { (&mut m.no_short_pool, &mut m.no_short_risk) } else { (&mut m.no_long_pool, &mut m.no_long_risk) };
-        mutate_slot(&mut p_arr[n_tier as usize], deposit, add)?;
-        mutate_slot(&mut r_arr[n_tier as usize], risk, add)?;
+    if p.no_armed {
+        let (risk, _) = active_risk_stake(p.deposit_u64, p.no_leverage_bps)?;
+        let (p_arr, r_arr) = if p.no_is_short { (&mut m.no_short_pool, &mut m.no_short_risk) } else { (&mut m.no_long_pool, &mut m.no_long_risk) };
+        mutate_slot(&mut p_arr[p.no_tier as usize], p.deposit_u64, add)?;
+        mutate_slot(&mut r_arr[p.no_tier as usize], risk, add)?;
     }
-    mutate_slot(&mut m.total_vault_deposited, deposit, add)
+    mutate_slot(&mut m.total_vault_deposited, p.deposit_u64, add)
 }
 
 fn vault_payout<'info>(
@@ -94,7 +90,8 @@ pub mod stance {
         yes_strikes_e6: [u64; 3], no_strikes_e6: [u64; 3],
     ) -> Result<()> {
         let pm = verify_and_read_pm_amm_market(&ctx.accounts.pm_amm_market)?;
-        let _pool = verify_and_read_pm_amm_pool(&ctx.accounts.pm_amm_pool, &ctx.accounts.pm_amm_market.key())?;
+        let pool = verify_and_read_pm_amm_pool(&ctx.accounts.pm_amm_pool, &ctx.accounts.pm_amm_market.key())?;
+        require!(pool.total_collateral > 0, StanceError::InvalidPmAmmData);
         require!(!pm.resolved && !pm.outcome_set, StanceError::PmAmmAlreadyResolved);
         require!(ctx.accounts.collateral_mint.decimals == 6, StanceError::InvalidCollateralDecimals);
         let now = Clock::get()?.unix_timestamp;
@@ -157,11 +154,7 @@ pub mod stance {
             .ok_or_else(|| error!(StanceError::MathOverflow))?;
         require!(received == params.deposit_u64, StanceError::DepositBalanceMismatch);
 
-        apply_branch_pools(
-            m, params.deposit_u64,
-            params.yes_armed, params.yes_is_long, params.yes_tier, params.yes_leverage_bps,
-            params.no_armed, params.no_is_short, params.no_tier, params.no_leverage_bps, true,
-        )?;
+        apply_branch_pools(m, &params, true)?;
 
         let p = &mut ctx.accounts.position;
         p.market = m.key();
@@ -194,11 +187,8 @@ pub mod stance {
 
         // Checks-Effects-Interactions ([web3:sc_bugs_defihacklabs_l2-p5-005]).
         p.claimed = true;
-        apply_branch_pools(
-            m, refund,
-            p.yes_armed, p.yes_is_long, p.yes_tier, p.yes_leverage_bps,
-            p.no_armed, p.no_is_short, p.no_tier, p.no_leverage_bps, false,
-        )?;
+        let snap = p.as_arm_params();
+        apply_branch_pools(m, &snap, false)?;
 
         let (pm_key, bump) = (m.pm_amm_market, m.bump);
         vault_payout(
@@ -279,7 +269,7 @@ pub struct InitializeMarket<'info> {
 #[derive(Accounts)]
 pub struct UpdateStrikes<'info> {
     pub authority: Signer<'info>,
-    #[account(mut, has_one = authority @ StanceError::Unauthorized)]
+    #[account(mut, has_one = authority @ StanceError::Unauthorized, seeds = [MARKET_SEED, market.pm_amm_market.as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, StanceMarket>>,
 }
 
@@ -288,11 +278,11 @@ pub struct UpdateStrikes<'info> {
 pub struct ArmStance<'info> {
     #[account(mut)]
     pub owner: Signer<'info>,
-    #[account(mut)]
+    #[account(mut, seeds = [MARKET_SEED, market.pm_amm_market.as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, StanceMarket>>,
     #[account(init, payer = owner, space = 8 + StancePosition::INIT_SPACE, seeds = [POSITION_SEED, market.key().as_ref(), owner.key().as_ref(), &position_id.to_le_bytes()], bump)]
     pub position: Box<Account<'info, StancePosition>>,
-    #[account(mut, constraint = owner_token_account.mint == market.collateral_mint @ StanceError::InvalidCollateralDecimals, constraint = owner_token_account.owner == owner.key() @ StanceError::Unauthorized)]
+    #[account(mut, constraint = owner_token_account.mint == market.collateral_mint @ StanceError::InvalidCollateralMint, constraint = owner_token_account.owner == owner.key() @ StanceError::Unauthorized, constraint = owner_token_account.key() != vault.key() @ StanceError::Unauthorized)]
     pub owner_token_account: Box<Account<'info, TokenAccount>>,
     #[account(mut, address = market.vault, token::mint = market.collateral_mint, token::authority = market)]
     pub vault: Box<Account<'info, TokenAccount>>,
@@ -305,11 +295,11 @@ pub struct ArmStance<'info> {
 pub struct DisarmStance<'info> {
     #[account(mut)]
     pub owner: Signer<'info>,
-    #[account(mut)]
+    #[account(mut, seeds = [MARKET_SEED, market.pm_amm_market.as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, StanceMarket>>,
     #[account(mut, close = owner, has_one = market, has_one = owner @ StanceError::Unauthorized, seeds = [POSITION_SEED, market.key().as_ref(), owner.key().as_ref(), &position_id.to_le_bytes()], bump = position.bump)]
     pub position: Box<Account<'info, StancePosition>>,
-    #[account(mut, constraint = owner_token_account.mint == market.collateral_mint @ StanceError::InvalidCollateralDecimals, constraint = owner_token_account.owner == owner.key() @ StanceError::Unauthorized)]
+    #[account(mut, constraint = owner_token_account.mint == market.collateral_mint @ StanceError::InvalidCollateralMint, constraint = owner_token_account.owner == owner.key() @ StanceError::Unauthorized, constraint = owner_token_account.key() != vault.key() @ StanceError::Unauthorized)]
     pub owner_token_account: Box<Account<'info, TokenAccount>>,
     #[account(mut, address = market.vault, token::mint = market.collateral_mint, token::authority = market)]
     pub vault: Box<Account<'info, TokenAccount>>,
@@ -318,7 +308,7 @@ pub struct DisarmStance<'info> {
 
 #[derive(Accounts)]
 pub struct SyncResolution<'info> {
-    #[account(mut, has_one = pm_amm_market)]
+    #[account(mut, has_one = pm_amm_market, seeds = [MARKET_SEED, market.pm_amm_market.as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, StanceMarket>>,
     /// CHECK: Verified in handler for PM_AMM_PROGRAM_ID owner + Market 8-byte discriminator.
     pub pm_amm_market: UncheckedAccount<'info>,
@@ -327,7 +317,7 @@ pub struct SyncResolution<'info> {
 #[derive(Accounts)]
 pub struct SettleMarket<'info> {
     pub authority: Signer<'info>,
-    #[account(mut, has_one = authority @ StanceError::Unauthorized)]
+    #[account(mut, has_one = authority @ StanceError::Unauthorized, seeds = [MARKET_SEED, market.pm_amm_market.as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, StanceMarket>>,
 }
 
@@ -336,11 +326,11 @@ pub struct SettleMarket<'info> {
 pub struct ClaimPayout<'info> {
     #[account(mut)]
     pub owner: Signer<'info>,
-    #[account(mut)]
+    #[account(mut, seeds = [MARKET_SEED, market.pm_amm_market.as_ref()], bump = market.bump)]
     pub market: Box<Account<'info, StanceMarket>>,
     #[account(mut, has_one = market, has_one = owner @ StanceError::Unauthorized, seeds = [POSITION_SEED, market.key().as_ref(), owner.key().as_ref(), &position_id.to_le_bytes()], bump = position.bump)]
     pub position: Box<Account<'info, StancePosition>>,
-    #[account(mut, constraint = owner_token_account.mint == market.collateral_mint @ StanceError::InvalidCollateralDecimals, constraint = owner_token_account.owner == owner.key() @ StanceError::Unauthorized)]
+    #[account(mut, constraint = owner_token_account.mint == market.collateral_mint @ StanceError::InvalidCollateralMint, constraint = owner_token_account.owner == owner.key() @ StanceError::Unauthorized, constraint = owner_token_account.key() != vault.key() @ StanceError::Unauthorized)]
     pub owner_token_account: Box<Account<'info, TokenAccount>>,
     #[account(mut, address = market.vault, token::mint = market.collateral_mint, token::authority = market)]
     pub vault: Box<Account<'info, TokenAccount>>,

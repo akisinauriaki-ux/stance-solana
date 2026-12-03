@@ -8,6 +8,8 @@ pub enum StanceError {
     InvalidStrike,
     #[msg("Collateral mint must have 6 decimals (micro-USDC)")]
     InvalidCollateralDecimals,
+    #[msg("Token account mint does not match market collateral mint")]
+    InvalidCollateralMint,
     #[msg("Account is not owned by the canonical EwanSpark/pmAMM program")]
     InvalidPmAmmOwner,
     #[msg("Account 8-byte Anchor discriminator does not match pm-AMM schema")]

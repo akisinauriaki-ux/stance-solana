@@ -1,0 +1,82 @@
+use anchor_lang::prelude::*;
+
+pub const MARKET_SEED: &[u8] = b"stance_market";
+pub const VAULT_SEED: &[u8] = b"stance_vault";
+pub const POSITION_SEED: &[u8] = b"stance_pos";
+
+/// Monotonic market transition system ([sa:wayne_logic_for_programmers:patterns:39]):
+/// Open -> ActivatedYes | ActivatedNo -> Settled (GICOT cutoff enforced via Clock).
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
+pub enum MarketPhase {
+    Open,
+    GicotLocked,
+    ActivatedYes,
+    ActivatedNo,
+    Settled,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct StanceMarket {
+    pub authority: Pubkey,
+    pub pm_amm_market: Pubkey,
+    pub pm_amm_pool: Pubkey,
+    pub collateral_mint: Pubkey,
+    pub vault: Pubkey,
+    pub gicot_ts: i64,
+    pub resolution_ts: i64,
+    pub settlement_ts: i64,
+    pub spot_anchor_e6: u64,
+    pub yes_strikes_e6: [u64; 3],
+    pub no_strikes_e6: [u64; 3],
+    pub phase: MarketPhase,
+    pub winning_yes: bool,
+    pub settlement_price_e6: u64,
+    /// Per-tier raw committed collateral (micro-USDC).
+    pub yes_long_pool: [u64; 3],
+    pub yes_short_pool: [u64; 3],
+    pub no_short_pool: [u64; 3],
+    pub no_long_pool: [u64; 3],
+    /// Per-tier O(1) risk-equivalent pools (5x-normalized micro-USDC), immune to raw vault donations
+    /// ([web3:atlas:atlas-exploit_invariants-s02]).
+    pub yes_long_risk: [u64; 3],
+    pub yes_short_risk: [u64; 3],
+    pub no_short_risk: [u64; 3],
+    pub no_long_risk: [u64; 3],
+    pub total_vault_deposited: u64,
+    pub total_vault_claimed: u64,
+    pub bump: u8,
+    pub vault_bump: u8,
+}
+
+#[account]
+#[derive(InitSpace)]
+pub struct StancePosition {
+    pub market: Pubkey,
+    pub owner: Pubkey,
+    pub position_id: u64,
+    pub deposit_u64: u64,
+    pub yes_armed: bool,
+    pub yes_is_long: bool,
+    pub yes_tier: u8,
+    pub yes_leverage_bps: u16,
+    pub no_armed: bool,
+    pub no_is_short: bool,
+    pub no_tier: u8,
+    pub no_leverage_bps: u16,
+    pub claimed: bool,
+    pub bump: u8,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Debug)]
+pub struct ArmParams {
+    pub deposit_u64: u64,
+    pub yes_armed: bool,
+    pub yes_is_long: bool,
+    pub yes_tier: u8,
+    pub yes_leverage_bps: u16,
+    pub no_armed: bool,
+    pub no_is_short: bool,
+    pub no_tier: u8,
+    pub no_leverage_bps: u16,
+}

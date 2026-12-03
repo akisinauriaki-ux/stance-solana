@@ -1,0 +1,22 @@
+{
+  "name": "stance-solana",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "test:anchor": "mocha -r tsx --timeout 180000 tests/stance.ts"
+  },
+  "dependencies": {
+    "@coral-xyz/anchor": "0.31.1",
+    "@solana/spl-token": "^0.4.9",
+    "@solana/web3.js": "^1.98.0"
+  },
+  "devDependencies": {
+    "@types/chai": "^4.3.16",
+    "@types/mocha": "^10.0.7",
+    "@types/node": "^22.0.0",
+    "chai": "^4.4.1",
+    "mocha": "^10.7.3",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

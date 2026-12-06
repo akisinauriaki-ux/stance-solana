@@ -382,50 +382,135 @@ fn test_pyth_price_update_v2_verification_and_guards() {
     let pub_ts = 1_796_583_855i64;
     let now_ts = pub_ts + 10;
     let settle_ts = pub_ts - 5;
+    let max_settle_ts = settle_ts + 86_400;
     let good = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, 6_170_348_960, 1_578_241, -8, pub_ts);
-    let parsed = parse_and_verify_pyth_v2(&good, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).unwrap();
+    let parsed = parse_and_verify_pyth_v2(
+        &good, &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).unwrap();
     assert_eq!(parsed.price_e6, 61_703_489);
     assert_eq!(parsed.conf_e6, 15_782);
     assert_eq!(parsed.publish_time, pub_ts);
     assert_eq!(parsed.posted_slot, 530_197_000);
 
+    // Exact settlement window boundary acceptance: publish_time == settlement_ts and == max_settlement_ts
+    assert!(parse_and_verify_pyth_v2(
+        &good, &sol_feed, pub_ts, pub_ts, pub_ts + 300, MAX_PYTH_STALENESS_SEC,
+    ).is_ok());
+    assert!(parse_and_verify_pyth_v2(
+        &good, &sol_feed, pub_ts, pub_ts - 300, pub_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_ok());
+
     // Reject Partial verification level (tag = 0)
     let partial = build_buf(0, sol_feed, 6_170_348_960, 1_578_241, -8, pub_ts);
-    assert!(parse_and_verify_pyth_v2(&partial, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &partial, &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
 
     // Reject wrong feed ID (e.g., substituting BTC/USD into SOL/USD market)
     let wrong_feed = [0xe6u8; 32];
     let swapped = build_buf(VERIFICATION_LEVEL_FULL, wrong_feed, 4_614_247_634_946, 1_802_365_054, -8, pub_ts);
-    assert!(parse_and_verify_pyth_v2(&swapped, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &swapped, &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
 
     // Reject wide confidence > 200 bps (2.00%): 200.01 bps must FAIL exact cross-multiplication
     let exact_200 = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, 10_000_000_000, 200_000_000, -8, pub_ts);
-    assert!(parse_and_verify_pyth_v2(&exact_200, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_ok());
+    assert!(parse_and_verify_pyth_v2(
+        &exact_200, &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_ok());
     let wide_conf = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, 10_000_000_000, 200_000_001, -8, pub_ts);
-    assert!(parse_and_verify_pyth_v2(&wide_conf, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &wide_conf, &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
 
-    // Reject stale price (> 120s old), future clock skew (> +30s), and pre-settlement replay
-    assert!(parse_and_verify_pyth_v2(&good, &sol_feed, pub_ts + 121, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
-    assert!(parse_and_verify_pyth_v2(&good, &sol_feed, pub_ts - 31, pub_ts - 31, MAX_PYTH_STALENESS_SEC).is_err());
-    assert!(parse_and_verify_pyth_v2(&good, &sol_feed, pub_ts + 10, pub_ts + 121, MAX_PYTH_STALENESS_SEC).is_err());
+    // Reject stale price (> 120s old), future clock skew (> +30s),
+    // STRICT pre-settlement replay (even 1s before settlement_ts!),
+    // AND post-window cherry-picking (even 1s after max_settlement_ts!).
+    assert!(parse_and_verify_pyth_v2(
+        &good, &sol_feed, pub_ts + 121, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &good, &sol_feed, pub_ts - 31, pub_ts - 31, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &good, &sol_feed, pub_ts + 1, pub_ts + 1, pub_ts + 301, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &good, &sol_feed, pub_ts, pub_ts - 301, pub_ts - 1, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
 
-    // Reject non-positive prices, bad discriminator, truncated buffer, unsupported exponent
+    // Reject non-positive prices, bad discriminator, truncated buffer, unsupported exponent, inverted window
     let zero_p = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, 0, 0, -8, pub_ts);
     let neg_p = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, -50, 0, -8, pub_ts);
-    assert!(parse_and_verify_pyth_v2(&zero_p, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
-    assert!(parse_and_verify_pyth_v2(&neg_p, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &zero_p, &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &neg_p, &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
     let mut bad_disc = good.clone();
     bad_disc[0] ^= 0xff;
-    assert!(parse_and_verify_pyth_v2(&bad_disc, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
-    assert!(parse_and_verify_pyth_v2(&good[..132], &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &bad_disc, &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &good[..132], &sol_feed, now_ts, settle_ts, max_settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
+    assert!(parse_and_verify_pyth_v2(
+        &good, &sol_feed, now_ts, settle_ts + 10, settle_ts, MAX_PYTH_STALENESS_SEC,
+    ).is_err());
     assert!(normalize_to_e6(100, 1).is_err());
     assert!(normalize_to_e6(100, -19).is_err());
     assert_eq!(normalize_to_e6(18450, -2).unwrap(), 184_500_000);
 }
 
 #[test]
-fn test_leverage_bounds_and_tau_clamping() {
-    use crate::math::{compute_tau_e6, MICRO_SCALE};
+fn test_strike_slippage_frontrun_guard() {
+    use crate::state::ArmParams;
+    use crate::verify_expected_strikes;
+
+    let m = blank_market();
+    let ok_dual = ArmParams {
+        deposit_u64: 100_000_000,
+        yes_armed: true,
+        yes_is_long: true,
+        yes_tier: 1,
+        yes_leverage_bps: MAX_LEV_BPS,
+        expected_yes_strike_e6: m.yes_strikes_e6[1],
+        no_armed: true,
+        no_is_short: true,
+        no_tier: 2,
+        no_leverage_bps: MAX_LEV_BPS,
+        expected_no_strike_e6: m.no_strikes_e6[2],
+    };
+    assert!(verify_expected_strikes(&m, &ok_dual).is_ok());
+
+    // Even a 1 micro-USDC front-run change on an armed branch MUST fail.
+    let mut frontrun_yes = ok_dual;
+    frontrun_yes.expected_yes_strike_e6 += 1;
+    assert!(verify_expected_strikes(&m, &frontrun_yes).is_err());
+
+    let mut frontrun_no = ok_dual;
+    frontrun_no.expected_no_strike_e6 -= 1;
+    assert!(verify_expected_strikes(&m, &frontrun_no).is_err());
+
+    // Unarmed branch expected strike is ignored (can be 0).
+    let yes_only = ArmParams {
+        no_armed: false,
+        expected_no_strike_e6: 0,
+        ..ok_dual
+    };
+    assert!(verify_expected_strikes(&m, &yes_only).is_ok());
+
+    // Out-of-bounds tier safely returns error instead of panicking.
+    let mut bad_tier = yes_only;
+    bad_tier.yes_tier = 3;
+    assert!(verify_expected_strikes(&m, &bad_tier).is_err());
+}
+
+#[test]
+fn test_leverage_bounds_tau_clamping_and_extremes() {
+    use crate::math::{compute_tau_e6, mul_div_ceil, mul_div_floor, MICRO_SCALE_U64};
     // Leverage bounds: 1x..5x valid; <1x or >5x rejected.
     assert!(active_risk_stake(100_000_000, 9_999).is_err());
     assert!(active_risk_stake(100_000_000, 50_001).is_err());
@@ -436,9 +521,54 @@ fn test_leverage_bounds_and_tau_clamping() {
     assert!(compute_tau_e6(100_000_000, 0).is_err());
     assert!(compute_tau_e6(0, 100_000_000).is_err());
 
-    // Extreme +500% pump and -99% nuclear crash strictly clamp tau to 100% (1_000_000).
-    assert_eq!(compute_tau_e6(600_000_000, 100_000_000).unwrap(), (true, MICRO_SCALE as u64));
-    assert_eq!(compute_tau_e6(1_000_000, 100_000_000).unwrap(), (false, MICRO_SCALE as u64));
+    // Extreme +500% pump, -99% crash, and u64::MAX never overflow intermediate u128.
+    assert_eq!(compute_tau_e6(600_000_000, 100_000_000).unwrap(), (true, MICRO_SCALE_U64));
+    assert_eq!(compute_tau_e6(1_000_000, 100_000_000).unwrap(), (false, MICRO_SCALE_U64));
+    assert_eq!(compute_tau_e6(u64::MAX, 1).unwrap(), (true, MICRO_SCALE_U64));
+    assert_eq!(compute_tau_e6(1, u64::MAX).unwrap(), (false, MICRO_SCALE_U64));
+    assert_eq!(mul_div_floor(u64::MAX, u64::MAX, u64::MAX).unwrap(), u64::MAX);
+    assert_eq!(mul_div_ceil(u64::MAX, u64::MAX, u64::MAX).unwrap(), u64::MAX);
+
+    // Exact tie (settlement == strike) => tau = 0, exact 100% principal back.
+    assert_eq!(compute_tau_e6(100_000_000, 100_000_000).unwrap(), (true, 0));
     // Exact +10% at 5x -> 50% transfer (500_000).
     assert_eq!(compute_tau_e6(110_000_000, 100_000_000).unwrap(), (true, 500_000));
+
+    // 1 micro-USDC dust deposit at 1x has risk = 0 and cleanly returns full 1 micro-USDC.
+    let mut m = blank_market();
+    let dust = StancePosition {
+        market: Pubkey::default(),
+        owner: Pubkey::new_unique(),
+        position_id: 99,
+        deposit_u64: 1,
+        yes_armed: true,
+        yes_is_long: true,
+        yes_tier: 0,
+        yes_leverage_bps: 10_000,
+        no_armed: false,
+        no_is_short: false,
+        no_tier: 0,
+        no_leverage_bps: 0,
+        claimed: false,
+        bump: 255,
+    };
+    let whale_short = StancePosition {
+        deposit_u64: 1_000_000,
+        yes_is_long: false,
+        yes_leverage_bps: MAX_LEV_BPS,
+        ..dust.clone()
+    };
+    let whale_long = StancePosition {
+        deposit_u64: 1_000_000,
+        yes_is_long: true,
+        yes_leverage_bps: MAX_LEV_BPS,
+        ..dust.clone()
+    };
+    arm_into(&mut m, &dust);
+    arm_into(&mut m, &whale_short);
+    arm_into(&mut m, &whale_long);
+    m.winning_yes = true;
+    m.settlement_price_e6 = m.yes_strikes_e6[0] * 2;
+    m.phase = MarketPhase::Settled;
+    assert_eq!(compute_ticket_payout(&m, &dust).unwrap().payout_u64, 1);
 }

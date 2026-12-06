@@ -45,6 +45,24 @@ fn validate_branch_params(p: &ArmParams) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn verify_expected_strikes(m: &StanceMarket, p: &ArmParams) -> Result<()> {
+    if p.yes_armed {
+        let strike = *m
+            .yes_strikes_e6
+            .get(usize::from(p.yes_tier))
+            .ok_or_else(|| error!(StanceError::InvalidTier))?;
+        require!(strike == p.expected_yes_strike_e6, StanceError::StrikeSlippageMismatch);
+    }
+    if p.no_armed {
+        let strike = *m
+            .no_strikes_e6
+            .get(usize::from(p.no_tier))
+            .ok_or_else(|| error!(StanceError::InvalidTier))?;
+        require!(strike == p.expected_no_strike_e6, StanceError::StrikeSlippageMismatch);
+    }
+    Ok(())
+}
+
 fn mutate_slot(slot: &mut u64, val: u64, add: bool) -> Result<()> {
     *slot = if add { slot.checked_add(val) } else { slot.checked_sub(val) }
         .ok_or_else(|| error!(StanceError::MathOverflow))?;
@@ -54,23 +72,29 @@ fn mutate_slot(slot: &mut u64, val: u64, add: bool) -> Result<()> {
 fn apply_branch_pools(m: &mut StanceMarket, p: &ArmParams, add: bool) -> Result<()> {
     if p.yes_armed {
         let (risk, _) = active_risk_stake(p.deposit_u64, p.yes_leverage_bps)?;
+        let tier = usize::from(p.yes_tier);
         let (p_arr, r_arr) = if p.yes_is_long {
             (&mut m.yes_long_pool, &mut m.yes_long_risk)
         } else {
             (&mut m.yes_short_pool, &mut m.yes_short_risk)
         };
-        mutate_slot(&mut p_arr[p.yes_tier as usize], p.deposit_u64, add)?;
-        mutate_slot(&mut r_arr[p.yes_tier as usize], risk, add)?;
+        let p_slot = p_arr.get_mut(tier).ok_or_else(|| error!(StanceError::InvalidTier))?;
+        let r_slot = r_arr.get_mut(tier).ok_or_else(|| error!(StanceError::InvalidTier))?;
+        mutate_slot(p_slot, p.deposit_u64, add)?;
+        mutate_slot(r_slot, risk, add)?;
     }
     if p.no_armed {
         let (risk, _) = active_risk_stake(p.deposit_u64, p.no_leverage_bps)?;
+        let tier = usize::from(p.no_tier);
         let (p_arr, r_arr) = if p.no_is_short {
             (&mut m.no_short_pool, &mut m.no_short_risk)
         } else {
             (&mut m.no_long_pool, &mut m.no_long_risk)
         };
-        mutate_slot(&mut p_arr[p.no_tier as usize], p.deposit_u64, add)?;
-        mutate_slot(&mut r_arr[p.no_tier as usize], risk, add)?;
+        let p_slot = p_arr.get_mut(tier).ok_or_else(|| error!(StanceError::InvalidTier))?;
+        let r_slot = r_arr.get_mut(tier).ok_or_else(|| error!(StanceError::InvalidTier))?;
+        mutate_slot(p_slot, p.deposit_u64, add)?;
+        mutate_slot(r_slot, risk, add)?;
     }
     mutate_slot(&mut m.total_vault_deposited, p.deposit_u64, add)
 }
@@ -138,7 +162,10 @@ pub mod stance {
 
         let now = Clock::get()?.unix_timestamp;
         require!(
-            now < gicot_ts && gicot_ts < pm.resolution_time && pm.resolution_time < settlement_ts,
+            now < gicot_ts
+                && gicot_ts < pm.resolution_time
+                && pm.resolution_time < settlement_ts
+                && settlement_ts.checked_add(expiry_grace_sec).is_some(),
             StanceError::InvalidTimestamps
         );
         validate_strikes(spot_anchor_e6, &yes_strikes_e6, &no_strikes_e6)?;
@@ -190,6 +217,12 @@ pub mod stance {
         m.spot_anchor_e6 = spot_anchor_e6;
         m.yes_strikes_e6 = yes_strikes_e6;
         m.no_strikes_e6 = no_strikes_e6;
+        emit!(StrikesUpdated {
+            market: m.key(),
+            spot_anchor_e6,
+            yes_strikes_e6,
+            no_strikes_e6,
+        });
         Ok(())
     }
 
@@ -199,6 +232,7 @@ pub mod stance {
         require!(m.phase == MarketPhase::Open, StanceError::InvalidPhase);
         require!(Clock::get()?.unix_timestamp < m.gicot_ts, StanceError::GicotPassed);
         validate_branch_params(&params)?;
+        verify_expected_strikes(m, &params)?;
 
         let vault_before = ctx.accounts.vault.amount;
         token::transfer(
@@ -229,13 +263,13 @@ pub mod stance {
         p.position_id = position_id;
         p.deposit_u64 = params.deposit_u64;
         p.yes_armed = params.yes_armed;
-        p.yes_is_long = params.yes_is_long;
-        p.yes_tier = params.yes_tier;
-        p.yes_leverage_bps = params.yes_leverage_bps;
+        p.yes_is_long = if params.yes_armed { params.yes_is_long } else { false };
+        p.yes_tier = if params.yes_armed { params.yes_tier } else { 0 };
+        p.yes_leverage_bps = if params.yes_armed { params.yes_leverage_bps } else { 0 };
         p.no_armed = params.no_armed;
-        p.no_is_short = params.no_is_short;
-        p.no_tier = params.no_tier;
-        p.no_leverage_bps = params.no_leverage_bps;
+        p.no_is_short = if params.no_armed { params.no_is_short } else { false };
+        p.no_tier = if params.no_armed { params.no_tier } else { 0 };
+        p.no_leverage_bps = if params.no_armed { params.no_leverage_bps } else { 0 };
         p.claimed = false;
         p.bump = ctx.bumps.position;
 
@@ -288,7 +322,13 @@ pub mod stance {
     pub fn sync_resolution(ctx: Context<SyncResolution>) -> Result<()> {
         let m = &mut ctx.accounts.market;
         require!(m.phase == MarketPhase::Open, StanceError::InvalidPhase);
-        require!(Clock::get()?.unix_timestamp >= m.gicot_ts, StanceError::BeforeGicot);
+        let now = Clock::get()?.unix_timestamp;
+        let unlock_ts = m
+            .settlement_ts
+            .checked_add(m.expiry_grace_sec)
+            .ok_or_else(|| error!(StanceError::MathOverflow))?;
+        require!(now >= m.gicot_ts, StanceError::BeforeGicot);
+        require!(now < unlock_ts, StanceError::SettlementWindowExpired);
         let pm = verify_and_read_pm_amm_market(&ctx.accounts.pm_amm_market)?;
         require!(pm.resolved && pm.outcome_set, StanceError::PmAmmNotResolved);
         m.winning_yes = pm.winning_outcome;
@@ -315,13 +355,19 @@ pub mod stance {
             StanceError::InvalidPhase
         );
         let now = Clock::get()?.unix_timestamp;
+        let unlock_ts = m
+            .settlement_ts
+            .checked_add(m.expiry_grace_sec)
+            .ok_or_else(|| error!(StanceError::MathOverflow))?;
         require!(now >= m.settlement_ts, StanceError::BeforeSettlementTime);
+        require!(now < unlock_ts, StanceError::SettlementWindowExpired);
 
         let pyth = verify_and_read_pyth_v2(
             &ctx.accounts.pyth_price_update,
             &m.pyth_feed_id,
             now,
             m.settlement_ts,
+            unlock_ts,
         )?;
         m.settlement_price_e6 = pyth.price_e6;
         m.settlement_publish_ts = pyth.publish_time;
@@ -586,6 +632,13 @@ pub struct MarketInitialized {
     pub resolution_ts: i64,
     pub settlement_ts: i64,
     pub expiry_grace_sec: i64,
+}
+#[event]
+pub struct StrikesUpdated {
+    pub market: Pubkey,
+    pub spot_anchor_e6: u64,
+    pub yes_strikes_e6: [u64; 3],
+    pub no_strikes_e6: [u64; 3],
 }
 #[event]
 pub struct StanceArmed {

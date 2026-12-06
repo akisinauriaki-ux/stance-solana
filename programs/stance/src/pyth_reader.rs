@@ -41,7 +41,10 @@ pub struct VerifiedPythPrice {
 }
 
 fn read_arr<const N: usize>(data: &[u8], start: usize) -> Result<[u8; N]> {
-    data.get(start..start + N)
+    let end = start
+        .checked_add(N)
+        .ok_or_else(|| error!(StanceError::InvalidPythData))?;
+    data.get(start..end)
         .and_then(|s| s.try_into().ok())
         .ok_or_else(|| error!(StanceError::InvalidPythData))
 }
@@ -50,15 +53,21 @@ fn read_arr<const N: usize>(data: &[u8], start: usize) -> Result<[u8; N]> {
 /// using checked `u128` arithmetic ([web3:modern_defi_mev_lvr-p6-011]).
 pub fn normalize_to_e6(raw: u64, expo: i32) -> Result<u64> {
     require!((-18..=0).contains(&expo), StanceError::InvalidPythData);
-    let val = raw as u128;
+    let val = u128::from(raw);
     let scaled = if expo == TARGET_EXPO {
         val
     } else if expo < TARGET_EXPO {
-        let shift = (TARGET_EXPO - expo) as u32;
+        let shift = TARGET_EXPO
+            .checked_sub(expo)
+            .and_then(|s| u32::try_from(s).ok())
+            .ok_or_else(|| error!(StanceError::InvalidPythData))?;
         let div = 10u128.checked_pow(shift).ok_or_else(|| error!(StanceError::MathOverflow))?;
         val.checked_div(div).ok_or_else(|| error!(StanceError::MathOverflow))?
     } else {
-        let shift = (expo - TARGET_EXPO) as u32;
+        let shift = expo
+            .checked_sub(TARGET_EXPO)
+            .and_then(|s| u32::try_from(s).ok())
+            .ok_or_else(|| error!(StanceError::InvalidPythData))?;
         let mul = 10u128.checked_pow(shift).ok_or_else(|| error!(StanceError::MathOverflow))?;
         val.checked_mul(mul).ok_or_else(|| error!(StanceError::MathOverflow))?
     };
@@ -71,25 +80,35 @@ pub fn normalize_to_e6(raw: u64, expo: i32) -> Result<u64> {
 /// 2. `VerificationLevel::Full` (tag == 1) — rejects partial guardian signatures.
 /// 3. Exact `feed_id == expected_feed_id`.
 /// 4. Strictly positive price and supported exponent `[-18, 0]`.
-/// 5. Confidence interval bound: `conf * 10_000 / price <= MAX_PYTH_CONF_RATIO_BPS` (200 bps).
-/// 6. Freshness relative to both `now_ts` and `min_valid_ts` (prevents stale/pre-event replay).
+/// 5. Confidence interval bound: `conf * 10_000 <= price * MAX_PYTH_CONF_RATIO_BPS` (200 bps).
+/// 6. Strict freshness (`<= max_staleness_sec`, future skew `<= 30s`) AND exact window binding
+///    `settlement_ts <= publish_time <= max_settlement_ts` (blocks pre-settlement replay and
+///    post-expiry late price cherry-picking).
 pub fn parse_and_verify_pyth_v2(
     data: &[u8],
     expected_feed_id: &[u8; 32],
     now_ts: i64,
     settlement_ts: i64,
+    max_settlement_ts: i64,
     max_staleness_sec: i64,
 ) -> Result<VerifiedPythPrice> {
     require!(data.len() >= MIN_PRICE_UPDATE_V2_FULL_LEN, StanceError::InvalidPythData);
-    require!(data[0..8] == PRICE_UPDATE_V2_DISC, StanceError::InvalidPythDiscriminator);
-    require!(data[40] == VERIFICATION_LEVEL_FULL, StanceError::PythNotFullyVerified);
+    require!(
+        data.get(0..8) == Some(PRICE_UPDATE_V2_DISC.as_slice()),
+        StanceError::InvalidPythDiscriminator
+    );
+    require!(
+        data.get(40).copied() == Some(VERIFICATION_LEVEL_FULL),
+        StanceError::PythNotFullyVerified
+    );
 
     let feed_id = read_arr::<32>(data, 41)?;
     require!(feed_id == *expected_feed_id, StanceError::PythFeedMismatch);
 
     let price_i64 = i64::from_le_bytes(read_arr::<8>(data, 73)?);
     require!(price_i64 > 0, StanceError::InvalidSettlementPrice);
-    let price_u64 = price_i64 as u64;
+    let price_u64 = u64::try_from(price_i64)
+        .map_err(|_| error!(StanceError::InvalidSettlementPrice))?;
 
     let conf_u64 = u64::from_le_bytes(read_arr::<8>(data, 81)?);
     let expo = i32::from_le_bytes(read_arr::<4>(data, 89)?);
@@ -99,16 +118,18 @@ pub fn parse_and_verify_pyth_v2(
     // Exact cross-multiplied confidence ratio gate (zero rounding ambiguity):
     // conf / price <= MAX_PYTH_CONF_RATIO_BPS / 10_000  <=>  conf * 10_000 <= price * 200
     // ([web3:modern_defi_mev_lvr-p6-012]).
-    let lhs = (conf_u64 as u128)
+    let lhs = u128::from(conf_u64)
         .checked_mul(10_000)
         .ok_or_else(|| error!(StanceError::MathOverflow))?;
-    let rhs = (price_u64 as u128)
+    let rhs = u128::from(price_u64)
         .checked_mul(MAX_PYTH_CONF_RATIO_BPS)
         .ok_or_else(|| error!(StanceError::MathOverflow))?;
     require!(lhs <= rhs, StanceError::PythConfidenceTooWide);
 
-    // Freshness & post-event binding checks.
+    // Freshness & strict post-settlement window checks (zero pre-settlement replay,
+    // zero post-expiry cherry-picking).
     require!(max_staleness_sec > 0, StanceError::InvalidPythData);
+    require!(max_settlement_ts >= settlement_ts, StanceError::InvalidPythData);
     let max_future = now_ts.checked_add(MAX_PYTH_FUTURE_SKEW_SEC)
         .ok_or_else(|| error!(StanceError::MathOverflow))?;
     require!(publish_time <= max_future, StanceError::PythPriceStale);
@@ -116,8 +137,8 @@ pub fn parse_and_verify_pyth_v2(
     let age = now_ts.saturating_sub(publish_time);
     require!(age <= max_staleness_sec, StanceError::PythPriceStale);
 
-    let min_settlement_pub = settlement_ts.saturating_sub(max_staleness_sec);
-    require!(publish_time >= min_settlement_pub, StanceError::PythPriceStale);
+    require!(publish_time >= settlement_ts, StanceError::PythPriceStale);
+    require!(publish_time <= max_settlement_ts, StanceError::PythPriceStale);
 
     let price_e6 = normalize_to_e6(price_u64, expo)?;
     require!(price_e6 > 0, StanceError::InvalidSettlementPrice);
@@ -138,6 +159,7 @@ pub fn verify_and_read_pyth_v2(
     expected_feed_id: &[u8; 32],
     now_ts: i64,
     settlement_ts: i64,
+    max_settlement_ts: i64,
 ) -> Result<VerifiedPythPrice> {
     require_keys_eq!(*info.owner, PYTH_RECEIVER_PROGRAM_ID, StanceError::InvalidPythOwner);
     parse_and_verify_pyth_v2(
@@ -145,6 +167,7 @@ pub fn verify_and_read_pyth_v2(
         expected_feed_id,
         now_ts,
         settlement_ts,
+        max_settlement_ts,
         MAX_PYTH_STALENESS_SEC,
     )
 }

@@ -34,8 +34,17 @@ fn parse_bool(b: u8) -> Result<bool> {
     match b { 0 => Ok(false), 1 => Ok(true), _ => err!(StanceError::InvalidPmAmmData) }
 }
 
+fn read_byte(data: &[u8], idx: usize) -> Result<u8> {
+    data.get(idx)
+        .copied()
+        .ok_or_else(|| error!(StanceError::InvalidPmAmmData))
+}
+
 fn read_arr<const N: usize>(data: &[u8], start: usize) -> Result<[u8; N]> {
-    data.get(start..start + N)
+    let end = start
+        .checked_add(N)
+        .ok_or_else(|| error!(StanceError::InvalidPmAmmData))?;
+    data.get(start..end)
         .and_then(|s| s.try_into().ok())
         .ok_or_else(|| error!(StanceError::InvalidPmAmmData))
 }
@@ -43,8 +52,12 @@ fn read_arr<const N: usize>(data: &[u8], start: usize) -> Result<[u8; N]> {
 /// Zero-CPI Borsh decoder for EwanSpark/pmAMM `Market` account bytes.
 pub fn parse_pm_amm_market_bytes(data: &[u8]) -> Result<PmAmmMarketHeader> {
     require!(data.len() >= MIN_PM_AMM_MARKET_LEN, StanceError::InvalidPmAmmData);
-    require!(data[0..8] == PM_AMM_MARKET_DISC, StanceError::InvalidPmAmmDiscriminator);
-    let title_len = u32::from_le_bytes(read_arr::<4>(data, 155)?) as usize;
+    require!(
+        data.get(0..8) == Some(PM_AMM_MARKET_DISC.as_slice()),
+        StanceError::InvalidPmAmmDiscriminator
+    );
+    let title_len = usize::try_from(u32::from_le_bytes(read_arr::<4>(data, 155)?))
+        .map_err(|_| error!(StanceError::InvalidPmAmmData))?;
     let needed = 159usize.checked_add(title_len).and_then(|n| n.checked_add(1))
         .ok_or_else(|| error!(StanceError::InvalidPmAmmData))?;
     require!(needed <= data.len(), StanceError::InvalidPmAmmData);
@@ -52,9 +65,9 @@ pub fn parse_pm_amm_market_bytes(data: &[u8]) -> Result<PmAmmMarketHeader> {
         authority: Pubkey::new_from_array(read_arr::<32>(data, 8)?),
         collateral_mint: Pubkey::new_from_array(read_arr::<32>(data, 104)?),
         resolution_time: i64::from_le_bytes(read_arr::<8>(data, 136)?),
-        resolved: parse_bool(data[144])?,
-        winning_outcome: parse_bool(data[145])?,
-        outcome_set: parse_bool(data[146])?,
+        resolved: parse_bool(read_byte(data, 144)?)?,
+        winning_outcome: parse_bool(read_byte(data, 145)?)?,
+        outcome_set: parse_bool(read_byte(data, 146)?)?,
         market_id: u64::from_le_bytes(read_arr::<8>(data, 147)?),
     })
 }
@@ -69,14 +82,17 @@ pub fn verify_and_read_pm_amm_market(info: &AccountInfo) -> Result<PmAmmMarketHe
 /// ([web3:noir_sp1_zk_security-p5-012]).
 pub fn parse_pm_amm_pool_bytes(data: &[u8], expected_market: &Pubkey) -> Result<PmAmmPoolHeader> {
     require!(data.len() >= MIN_PM_AMM_POOL_LEN, StanceError::InvalidPmAmmData);
-    require!(data[0..8] == PM_AMM_POOL_DISC, StanceError::InvalidPmAmmDiscriminator);
+    require!(
+        data.get(0..8) == Some(PM_AMM_POOL_DISC.as_slice()),
+        StanceError::InvalidPmAmmDiscriminator
+    );
     let market = Pubkey::new_from_array(read_arr::<32>(data, 8)?);
     require_keys_eq!(market, *expected_market, StanceError::InvalidPmAmmData);
     Ok(PmAmmPoolHeader {
         market,
         yes_reserve: Pubkey::new_from_array(read_arr::<32>(data, 40)?),
         no_reserve: Pubkey::new_from_array(read_arr::<32>(data, 72)?),
-        is_dynamic: parse_bool(data[216])?,
+        is_dynamic: parse_bool(read_byte(data, 216)?)?,
         total_collateral: u64::from_le_bytes(read_arr::<8>(data, 217)?),
         fee_bps: u16::from_le_bytes(read_arr::<2>(data, 225)?),
     })

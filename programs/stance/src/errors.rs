@@ -28,6 +28,10 @@ pub enum StanceError {
     BeforeGicot,
     #[msg("Market cannot settle before settlement_ts")]
     BeforeSettlementTime,
+    #[msg("Settlement window has elapsed; call expire_market for 100% principal refund")]
+    SettlementWindowExpired,
+    #[msg("Active tier strike does not match expected strike (front-run protection)")]
+    StrikeSlippageMismatch,
     #[msg("Emergency refund grace window has not elapsed yet")]
     BeforeExpiryGrace,
     #[msg("Expiry grace window must be within [300s, 2_592_000s]")]

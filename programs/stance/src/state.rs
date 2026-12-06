@@ -85,20 +85,32 @@ pub struct ArmParams {
     pub yes_is_long: bool,
     pub yes_tier: u8,
     pub yes_leverage_bps: u16,
+    /// Exact YES tier strike expected by depositor (0 ignored when `!yes_armed`);
+    /// blocks same-slot `update_strikes` front-running on the first depositor.
+    pub expected_yes_strike_e6: u64,
     pub no_armed: bool,
     pub no_is_short: bool,
     pub no_tier: u8,
     pub no_leverage_bps: u16,
+    /// Exact NO tier strike expected by depositor (0 ignored when `!no_armed`);
+    /// blocks same-slot `update_strikes` front-running on the first depositor.
+    pub expected_no_strike_e6: u64,
 }
 
 impl StancePosition {
     pub fn as_arm_params(&self) -> ArmParams {
         ArmParams {
             deposit_u64: self.deposit_u64,
-            yes_armed: self.yes_armed, yes_is_long: self.yes_is_long,
-            yes_tier: self.yes_tier, yes_leverage_bps: self.yes_leverage_bps,
-            no_armed: self.no_armed, no_is_short: self.no_is_short,
-            no_tier: self.no_tier, no_leverage_bps: self.no_leverage_bps,
+            yes_armed: self.yes_armed,
+            yes_is_long: self.yes_is_long,
+            yes_tier: self.yes_tier,
+            yes_leverage_bps: self.yes_leverage_bps,
+            expected_yes_strike_e6: 0,
+            no_armed: self.no_armed,
+            no_is_short: self.no_is_short,
+            no_tier: self.no_tier,
+            no_leverage_bps: self.no_leverage_bps,
+            expected_no_strike_e6: 0,
         }
     }
 }

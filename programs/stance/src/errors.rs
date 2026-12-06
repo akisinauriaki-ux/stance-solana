@@ -6,6 +6,8 @@ pub enum StanceError {
     InvalidTimestamps,
     #[msg("Spot anchor and all 3-tier YES/NO strikes must be strictly positive")]
     InvalidStrike,
+    #[msg("Strikes cannot be mutated after user deposits are locked in the vault")]
+    DepositsAlreadyLocked,
     #[msg("Collateral mint must have 6 decimals (micro-USDC)")]
     InvalidCollateralDecimals,
     #[msg("Token account mint does not match market collateral mint")]
@@ -26,6 +28,10 @@ pub enum StanceError {
     BeforeGicot,
     #[msg("Market cannot settle before settlement_ts")]
     BeforeSettlementTime,
+    #[msg("Emergency refund grace window has not elapsed yet")]
+    BeforeExpiryGrace,
+    #[msg("Expiry grace window must be within [300s, 2_592_000s]")]
+    InvalidGraceWindow,
     #[msg("Deposit amount must be strictly positive")]
     InvalidDeposit,
     #[msg("Vault balance delta did not match deposit amount (fee-on-transfer unsupported)")]
@@ -42,6 +48,22 @@ pub enum StanceError {
     AlreadyClaimed,
     #[msg("Settlement price must be strictly positive")]
     InvalidSettlementPrice,
+    #[msg("Pyth feed ID must be non-zero")]
+    InvalidPythFeed,
+    #[msg("Account is not owned by the canonical Pyth Receiver program")]
+    InvalidPythOwner,
+    #[msg("Account discriminator does not match Pyth PriceUpdateV2")]
+    InvalidPythDiscriminator,
+    #[msg("Malformed Pyth PriceUpdateV2 account data or unsupported exponent")]
+    InvalidPythData,
+    #[msg("Pyth price update must have VerificationLevel::Full")]
+    PythNotFullyVerified,
+    #[msg("Pyth PriceUpdateV2 feed_id does not match market pyth_feed_id")]
+    PythFeedMismatch,
+    #[msg("Pyth price confidence interval exceeds 200 bps (2.00%) limit")]
+    PythConfidenceTooWide,
+    #[msg("Pyth price update is stale or predates settlement window")]
+    PythPriceStale,
     #[msg("Signer is not authorized for this action")]
     Unauthorized,
     #[msg("Checked integer arithmetic overflow or underflow")]

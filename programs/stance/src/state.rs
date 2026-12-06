@@ -4,15 +4,20 @@ pub const MARKET_SEED: &[u8] = b"stance_market";
 pub const VAULT_SEED: &[u8] = b"stance_vault";
 pub const POSITION_SEED: &[u8] = b"stance_pos";
 
+/// Allowed emergency refund grace window after `settlement_ts` (5 min .. 30 days).
+pub const MIN_EXPIRY_GRACE_SEC: i64 = 300;
+pub const MAX_EXPIRY_GRACE_SEC: i64 = 30 * 86_400;
+
 /// Monotonic market transition system ([sa:wayne_logic_for_programmers:patterns:39]):
-/// Open -> ActivatedYes | ActivatedNo -> Settled (GICOT cutoff enforced via Clock).
+///   Open -> ActivatedYes | ActivatedNo -> Settled
+///   Open | ActivatedYes | ActivatedNo  -> ExpiredRefund (permissionless escape hatch after grace)
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
 pub enum MarketPhase {
     Open,
-    GicotLocked,
     ActivatedYes,
     ActivatedNo,
     Settled,
+    ExpiredRefund,
 }
 
 #[account]
@@ -23,15 +28,20 @@ pub struct StanceMarket {
     pub pm_amm_pool: Pubkey,
     pub collateral_mint: Pubkey,
     pub vault: Pubkey,
+    /// Canonical 32-byte Pyth Hermes price feed ID enforced at permissionless `settle_market`.
+    pub pyth_feed_id: [u8; 32],
     pub gicot_ts: i64,
     pub resolution_ts: i64,
     pub settlement_ts: i64,
+    /// Seconds after `settlement_ts` before anyone can trigger `expire_market` (100% refund).
+    pub expiry_grace_sec: i64,
     pub spot_anchor_e6: u64,
     pub yes_strikes_e6: [u64; 3],
     pub no_strikes_e6: [u64; 3],
     pub phase: MarketPhase,
     pub winning_yes: bool,
     pub settlement_price_e6: u64,
+    pub settlement_publish_ts: i64,
     /// Per-tier raw committed collateral (micro-USDC).
     pub yes_long_pool: [u64; 3],
     pub yes_short_pool: [u64; 3],

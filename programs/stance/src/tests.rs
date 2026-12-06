@@ -13,15 +13,18 @@ fn blank_market() -> StanceMarket {
         pm_amm_pool: Pubkey::new_unique(),
         collateral_mint: Pubkey::new_unique(),
         vault: Pubkey::new_unique(),
+        pyth_feed_id: [0xef; 32],
         gicot_ts: 1_000,
         resolution_ts: 2_000,
         settlement_ts: 3_000,
+        expiry_grace_sec: 86_400,
         spot_anchor_e6: 185_000_000,
         yes_strikes_e6: [192_400_000, 196_100_000, 201_280_000],
         no_strikes_e6: [173_900_000, 168_350_000, 160_580_000],
         phase: MarketPhase::Open,
         winning_yes: false,
         settlement_price_e6: 0,
+        settlement_publish_ts: 0,
         yes_long_pool: [0; 3],
         yes_short_pool: [0; 3],
         no_short_pool: [0; 3],
@@ -329,17 +332,95 @@ fn test_exhaustive_phase_guards_on_compute_payout() {
     };
     for phase in [
         MarketPhase::Open,
-        MarketPhase::GicotLocked,
         MarketPhase::ActivatedYes,
         MarketPhase::ActivatedNo,
     ] {
         m.phase = phase;
         assert!(compute_ticket_payout(&m, &pos).is_err());
     }
+    // Emergency timeout escape hatch unlocks exact 100% principal refund.
+    m.phase = MarketPhase::ExpiredRefund;
+    let refund = compute_ticket_payout(&m, &pos).unwrap();
+    assert_eq!(refund.payout_u64, pos.deposit_u64);
+    assert!(refund.is_dead_refund);
+
     m.phase = MarketPhase::Settled;
     m.winning_yes = true;
     m.settlement_price_e6 = 200_000_000;
     assert!(compute_ticket_payout(&m, &pos).is_ok());
+}
+
+#[test]
+fn test_pyth_price_update_v2_verification_and_guards() {
+    use crate::pyth_reader::{
+        normalize_to_e6, parse_and_verify_pyth_v2, MAX_PYTH_STALENESS_SEC,
+        MIN_PRICE_UPDATE_V2_FULL_LEN, PRICE_UPDATE_V2_DISC, VERIFICATION_LEVEL_FULL,
+    };
+
+    // Real Pyth SOL/USD Hermes feed ID (ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d)
+    let sol_feed: [u8; 32] = [
+        0xef, 0x0d, 0x8b, 0x6f, 0xda, 0x2c, 0xeb, 0xa4,
+        0x1d, 0xa1, 0x5d, 0x40, 0x95, 0xd1, 0xda, 0x39,
+        0x2a, 0x0d, 0x2f, 0x8e, 0xd0, 0xc6, 0xc7, 0xbc,
+        0x0f, 0x4c, 0xfa, 0xc8, 0xc2, 0x80, 0xb5, 0x6d,
+    ];
+
+    let build_buf = |vl: u8, feed: [u8; 32], price: i64, conf: u64, expo: i32, pub_ts: i64| {
+        let mut buf = vec![0u8; MIN_PRICE_UPDATE_V2_FULL_LEN + 1]; // 134 bytes matching live Devnet
+        buf[0..8].copy_from_slice(&PRICE_UPDATE_V2_DISC);
+        buf[40] = vl;
+        buf[41..73].copy_from_slice(&feed);
+        buf[73..81].copy_from_slice(&price.to_le_bytes());
+        buf[81..89].copy_from_slice(&conf.to_le_bytes());
+        buf[89..93].copy_from_slice(&expo.to_le_bytes());
+        buf[93..101].copy_from_slice(&pub_ts.to_le_bytes());
+        buf[125..133].copy_from_slice(&530_197_000u64.to_le_bytes());
+        buf
+    };
+
+    // Captured live Solana Devnet SOL/USD snapshot values: 6170348960 * 10^-8 = $61.703489
+    let pub_ts = 1_796_583_855i64;
+    let now_ts = pub_ts + 10;
+    let settle_ts = pub_ts - 5;
+    let good = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, 6_170_348_960, 1_578_241, -8, pub_ts);
+    let parsed = parse_and_verify_pyth_v2(&good, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).unwrap();
+    assert_eq!(parsed.price_e6, 61_703_489);
+    assert_eq!(parsed.conf_e6, 15_782);
+    assert_eq!(parsed.publish_time, pub_ts);
+    assert_eq!(parsed.posted_slot, 530_197_000);
+
+    // Reject Partial verification level (tag = 0)
+    let partial = build_buf(0, sol_feed, 6_170_348_960, 1_578_241, -8, pub_ts);
+    assert!(parse_and_verify_pyth_v2(&partial, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+
+    // Reject wrong feed ID (e.g., substituting BTC/USD into SOL/USD market)
+    let wrong_feed = [0xe6u8; 32];
+    let swapped = build_buf(VERIFICATION_LEVEL_FULL, wrong_feed, 4_614_247_634_946, 1_802_365_054, -8, pub_ts);
+    assert!(parse_and_verify_pyth_v2(&swapped, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+
+    // Reject wide confidence > 200 bps (2.00%): 200.01 bps must FAIL exact cross-multiplication
+    let exact_200 = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, 10_000_000_000, 200_000_000, -8, pub_ts);
+    assert!(parse_and_verify_pyth_v2(&exact_200, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_ok());
+    let wide_conf = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, 10_000_000_000, 200_000_001, -8, pub_ts);
+    assert!(parse_and_verify_pyth_v2(&wide_conf, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+
+    // Reject stale price (> 120s old), future clock skew (> +30s), and pre-settlement replay
+    assert!(parse_and_verify_pyth_v2(&good, &sol_feed, pub_ts + 121, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(&good, &sol_feed, pub_ts - 31, pub_ts - 31, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(&good, &sol_feed, pub_ts + 10, pub_ts + 121, MAX_PYTH_STALENESS_SEC).is_err());
+
+    // Reject non-positive prices, bad discriminator, truncated buffer, unsupported exponent
+    let zero_p = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, 0, 0, -8, pub_ts);
+    let neg_p = build_buf(VERIFICATION_LEVEL_FULL, sol_feed, -50, 0, -8, pub_ts);
+    assert!(parse_and_verify_pyth_v2(&zero_p, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(&neg_p, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    let mut bad_disc = good.clone();
+    bad_disc[0] ^= 0xff;
+    assert!(parse_and_verify_pyth_v2(&bad_disc, &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(parse_and_verify_pyth_v2(&good[..132], &sol_feed, now_ts, settle_ts, MAX_PYTH_STALENESS_SEC).is_err());
+    assert!(normalize_to_e6(100, 1).is_err());
+    assert!(normalize_to_e6(100, -19).is_err());
+    assert_eq!(normalize_to_e6(18450, -2).unwrap(), 184_500_000);
 }
 
 #[test]

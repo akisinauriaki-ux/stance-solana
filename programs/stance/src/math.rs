@@ -63,7 +63,11 @@ fn refund_only(deposit_u64: u64, is_dead_refund: bool) -> PayoutBreakdown {
 }
 
 /// Exact conserved payout matching Go `engine/vaultsim/vault.go:ComputePayout` bit-for-bit.
+/// In `MarketPhase::ExpiredRefund` (emergency timeout escape hatch), refunds 100% principal.
 pub fn compute_ticket_payout(market: &StanceMarket, pos: &StancePosition) -> Result<PayoutBreakdown> {
+    if market.phase == MarketPhase::ExpiredRefund {
+        return Ok(refund_only(pos.deposit_u64, true));
+    }
     require!(market.phase == MarketPhase::Settled, StanceError::InvalidPhase);
     let (is_yes, is_long, tier, lev_bps) = if market.winning_yes {
         if !pos.yes_armed { return Ok(refund_only(pos.deposit_u64, true)); }

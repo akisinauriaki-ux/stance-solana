@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    color-scheme: dark;
+  }
+
+  body {
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    background-color: #0b111b;
+    color: #f1f5f9;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: "JetBrains Mono", "Cascadia Code", "Consolas", ui-monospace, monospace;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #2dd4bf;
+    outline-offset: 2px;
+  }
+}
+
+.bg-stance-grid {
+  background-color: #0b111b;
+  background-image:
+    radial-gradient(ellipse 70% 45% at 20% 0%, rgba(20, 184, 166, 0.08), transparent 65%),
+    radial-gradient(ellipse 65% 45% at 85% 0%, rgba(59, 130, 246, 0.08), transparent 65%),
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+}
+
+.stance-card {
+  background-color: #111927;
+  border: 1px solid #1e293b;
+}
+
+.stance-card-inset {
+  background-color: #0b111b;
+  border: 1px solid #1e293b;
+}

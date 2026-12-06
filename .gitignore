@@ -24,6 +24,7 @@ engine/stance-server.exe
 node_modules/
 app/dist/
 app/.vite/
+*.tsbuildinfo
 *.log
 
 # OS / Editor

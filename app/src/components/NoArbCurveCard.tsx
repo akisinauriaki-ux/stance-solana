@@ -13,7 +13,7 @@ interface NoArbCurveCardProps {
 const CHART_W = 560;
 const CHART_H = 148;
 const PAD_L = 56;
-const PAD_R = 18;
+const PAD_R = 46;
 const PAD_T = 16;
 const PAD_B = 26;
 
@@ -94,10 +94,10 @@ export function NoArbCurveCard({
         </div>
       </div>
 
-      <div className="mt-2.5 overflow-hidden rounded-lg border border-slate-800 bg-[#080d16] p-1.5">
+      <div className="mt-2 overflow-hidden rounded-lg border border-slate-800 bg-[#080d16] p-1">
         <svg
           viewBox={`0 0 ${CHART_W} ${CHART_H}`}
-          className="block h-36 w-full"
+          className="block h-32 w-full"
           role="img"
           aria-label={`Conditional ${assetSymbol} strike lines from 5% to 95% probability`}
         >
@@ -138,9 +138,29 @@ export function NoArbCurveCard({
             {formatUsdE6(BigInt(Math.round(minY * 1e6)), 0)}
           </text>
 
-          {/* F_YES & F_NO exact no-arb curves */}
+          {/* F_YES (solid) & F_NO (dashed) exact no-arb curves with direct non-color end labels */}
           <path d={yesPath} fill="none" stroke="#14b8a6" strokeWidth="2.4" />
-          <path d={noPath} fill="none" stroke="#3b82f6" strokeWidth="2.4" />
+          <path
+            d={noPath}
+            fill="none"
+            stroke="#3b82f6"
+            strokeWidth="2.4"
+            strokeDasharray="6 3"
+          />
+          <text
+            x={mapX(95) + 5}
+            y={mapY(spotNum * (1 + 0.05 * deltaNum)) + 3}
+            className="fill-teal-300 font-mono text-[9px] font-bold"
+          >
+            F_YES
+          </text>
+          <text
+            x={mapX(95) + 5}
+            y={mapY(spotNum * (1 - 0.95 * deltaNum)) + 3}
+            className="fill-blue-300 font-mono text-[9px] font-bold"
+          >
+            F_NO
+          </text>
 
           {/* Current pm-AMM probability vertical crosshair */}
           <line

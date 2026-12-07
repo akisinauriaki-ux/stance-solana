@@ -20,8 +20,10 @@ import {
   STANCE_PROGRAM_ID,
   TIER_NAMES,
   VAULT_SEEDS,
+  VERIFIED_DEVNET_PROOFS,
   shortenKey,
   solanaExplorerAddressUrl,
+  solanaExplorerTxUrl,
 } from "./constants";
 import type {
   AppMode,
@@ -84,19 +86,36 @@ export function App() {
   const [syncing, setSyncing] = useState(false);
   const [walletKey, setWalletKey] = useState<string | null>(null);
   const [walletBusy, setWalletBusy] = useState(false);
+  const [txBusy, setTxBusy] = useState(false);
+  const [lastTxSig, setLastTxSig] = useState<string | null>(null);
+  const syncSeqRef = useRef(0);
+  const syncAbortRef = useRef<AbortController | null>(null);
 
   const syncDevnet = useCallback(async () => {
+    syncAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    syncAbortRef.current = ctrl;
+    const seq = ++syncSeqRef.current;
     setSyncing(true);
     try {
-      const snap = await fetchDevnetSnapshot();
-      setDevnet(snap);
+      const snap = await fetchDevnetSnapshot(ctrl.signal);
+      if (seq === syncSeqRef.current && !ctrl.signal.aborted) {
+        setDevnet(snap);
+      }
+    } catch {
+      // Ignored if aborted by a newer refresh or component unmount.
     } finally {
-      setSyncing(false);
+      if (seq === syncSeqRef.current) {
+        setSyncing(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void syncDevnet();
+    return () => {
+      syncAbortRef.current?.abort();
+    };
   }, [syncDevnet]);
 
   const activeVault = useMemo(
@@ -227,8 +246,9 @@ export function App() {
     }
   };
 
-  const handleArmStance = () => {
+  const handleArmStance = async () => {
     setNotice(null);
+    setLastTxSig(null);
     if (vaultPhase !== "OPEN") {
       setNotice("This vault is already resolved. Reset it or switch vaults to arm a new ticket.");
       return;
@@ -237,13 +257,76 @@ export function App() {
       setNotice("Enter a deposit greater than $0 and within your available USDC bankroll.");
       return;
     }
-    if (appMode === "DEVNET" && !devnet?.stanceDeployed) {
-      setNotice(
-        "Stance program binary is ready (382 KB) and awaiting Devnet SOL deployment. Switch to Interactive Demo to simulate immediately.",
-      );
-      return;
-    }
+
     const nextId = nextPosIdRef.current[activeVault.id] ?? 0;
+    const yesArmed = stanceMode === "OFFENSE" || stanceMode === "DUAL";
+    const noArmed = stanceMode === "DEFENSE" || stanceMode === "DUAL";
+    let txSignature: string | undefined;
+
+    if (appMode === "DEVNET") {
+      if (!activeVault.devnetWritable) {
+        setNotice(
+          "This Devnet proof vault is already Settled ($650/$650 conserved). Select FOMC Hold or US CPI ≥3.1% to sign a live Devnet arm_stance TX, or switch to Interactive Demo.",
+        );
+        return;
+      }
+      const provider = getSolanaProvider();
+      if (!provider) {
+        setNotice(
+          "No Solana wallet extension found. Install Phantom / Solflare for Devnet signing, or switch to Interactive Demo Mode.",
+        );
+        return;
+      }
+      let owner = walletKey;
+      if (!owner) {
+        try {
+          const resp = await provider.connect();
+          owner = resp.publicKey.toBase58();
+          setWalletKey(owner);
+        } catch (err) {
+          setNotice(formatSolanaWalletError(err));
+          return;
+        }
+      }
+      const onChain = devnet?.vaultsByAddress[activeVault.stanceMarket];
+      const expectedYesStrikeE6 = yesArmed
+        ? (onChain?.yesStrikesE6[tier] ?? activeQuote.yesStrikeE6)
+        : 0n;
+      const expectedNoStrikeE6 = noArmed
+        ? (onChain?.noStrikesE6[tier] ?? activeQuote.noStrikeE6)
+        : 0n;
+
+      setTxBusy(true);
+      try {
+        const { buildAndSendArmStanceTx } = await import("./lib/solanaTx");
+        txSignature = await buildAndSendArmStanceTx({
+          provider,
+          ownerBase58: owner,
+          stanceMarketBase58: activeVault.stanceMarket,
+          stanceVaultBase58: activeVault.stanceVault,
+          positionId: Math.floor(Date.now() / 1000) % 1_000_000 + nextId,
+          depositE6,
+          yesArmed,
+          yesIsLong: true,
+          yesTier: tier,
+          yesLevBps: Number(leverageBps),
+          expectedYesStrikeE6,
+          noArmed,
+          noIsShort: true,
+          noTier: tier,
+          noLevBps: Number(leverageBps),
+          expectedNoStrikeE6,
+        });
+        setLastTxSig(txSignature);
+        setNotice("Confirmed on Solana Devnet!");
+      } catch (err) {
+        setNotice(formatSolanaWalletError(err));
+        return;
+      } finally {
+        setTxBusy(false);
+      }
+    }
+
     nextPosIdRef.current[activeVault.id] = nextId + 1;
 
     const tk: ArmedTicket = {
@@ -254,14 +337,15 @@ export function App() {
       tier,
       leverageBps,
       depositE6,
-      yesArmed: stanceMode === "OFFENSE" || stanceMode === "DUAL",
+      yesArmed,
       yesIsLong: true,
-      noArmed: stanceMode === "DEFENSE" || stanceMode === "DUAL",
+      noArmed,
       noIsShort: true,
       armedAtMs: Date.now(),
       yesStrikeE6: activeQuote.yesStrikeE6,
       noStrikeE6: activeQuote.noStrikeE6,
       claimed: false,
+      txSignature,
     };
 
     setFreeUsdcE6((prev) => prev - depositE6);
@@ -308,10 +392,10 @@ export function App() {
   const matchBarWidth = Math.max(4, Math.min(100, Number(tilt.primaryFillBps / 100n)));
 
   return (
-    <div className="bg-stance-grid min-h-dvh w-full px-3 py-3 sm:px-5 sm:py-4">
-      <div className="mx-auto flex max-w-7xl flex-col gap-3">
+    <div className="bg-stance-grid min-h-dvh w-full px-3 py-2 sm:px-5 sm:py-2.5">
+      <div className="mx-auto flex max-w-7xl flex-col gap-2">
         {/* Single-Row Top Cockpit Header */}
-        <header className="stance-card flex flex-wrap items-center justify-between gap-2.5 rounded-xl px-4 py-2.5">
+        <header className="stance-card flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2">
           <div className="flex flex-wrap items-center gap-3">
             <div className="flex items-center gap-2">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-teal-500/40 bg-teal-500/15 font-mono text-xs font-black text-teal-300">
@@ -423,9 +507,21 @@ export function App() {
 
         {/* Compact Bankroll & Market Telemetry Strip */}
         <div className="stance-card flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2 text-[11px]">
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <span className="font-semibold text-white">{activeVault.title}</span>
-            <span className="hidden text-slate-400 md:inline">{activeVault.question}</span>
+            {devnet?.vaultsByAddress[activeVault.stanceMarket] && (
+              <a
+                href={solanaExplorerAddressUrl(activeVault.stanceMarket)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded border border-teal-500/30 bg-teal-500/10 px-1.5 py-0.5 font-mono text-[10px] text-teal-200 hover:underline"
+              >
+                Devnet {devnet.vaultsByAddress[activeVault.stanceMarket]!.phase} · TVL{" "}
+                {formatUsdE6(devnet.vaultsByAddress[activeVault.stanceMarket]!.totalDepositedE6, 0)}
+                <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            )}
+            <span className="hidden text-slate-400 2xl:inline">{activeVault.question}</span>
           </div>
           <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
             <span className="text-slate-400">
@@ -450,10 +546,26 @@ export function App() {
             role="alert"
             className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
           >
-            <span>{notice}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{notice}</span>
+              {lastTxSig && (
+                <a
+                  href={solanaExplorerTxUrl(lastTxSig)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-teal-300 underline"
+                >
+                  Explorer TX {shortenKey(lastTxSig, 6, 6)}
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              )}
+            </div>
             <button
               type="button"
-              onClick={() => setNotice(null)}
+              onClick={() => {
+                setNotice(null);
+                setLastTxSig(null);
+              }}
               aria-label="Dismiss notice"
               className="text-amber-300 hover:text-white cursor-pointer"
             >
@@ -463,13 +575,13 @@ export function App() {
         )}
 
         {/* Main 2-Column Cockpit: Zone 1 (Left 42%) + Zone 2 (Right 58%) */}
-        <main className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+        <main className="grid grid-cols-1 gap-2.5 lg:grid-cols-12">
           {/* ZONE 1: ARM YOUR STANCE */}
           <section
             aria-label="Arm your stance ticket builder"
-            className="stance-card flex flex-col justify-between gap-3 rounded-xl p-4 lg:col-span-5"
+            className="stance-card flex flex-col justify-between gap-2.5 rounded-xl p-3.5 lg:col-span-5"
           >
-            <div className="space-y-3">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
                   Arm Your Stance
@@ -666,7 +778,7 @@ export function App() {
               {/* Poka-Yoke Plain-English Pre-Sign Card */}
               <div className="rounded-lg border border-slate-700/80 bg-[#080d16] p-3 text-[11px]">
                 <div className="font-mono text-[10px] font-bold uppercase tracking-wider text-slate-300">
-                  Plain-English Outcome Preview
+                  Simulated Post-Settlement Payout Preview
                 </div>
                 <ul className="mt-1.5 space-y-1 text-slate-300 tabular-nums">
                   <li>
@@ -719,18 +831,20 @@ export function App() {
             {/* Single High-Prominence Primary CTA */}
             <button
               type="button"
-              onClick={handleArmStance}
-              disabled={!depositValid || vaultPhase !== "OPEN"}
+              onClick={() => void handleArmStance()}
+              disabled={!depositValid || vaultPhase !== "OPEN" || txBusy}
               className="w-full rounded-xl bg-teal-400 px-4 py-2.5 text-sm font-bold text-slate-950 transition-colors hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
             >
-              {vaultPhase !== "OPEN"
-                ? "Vault Resolved — Switch or Reset"
-                : `Arm ${stanceMode === "DUAL" ? "Dual" : stanceMode === "OFFENSE" ? "Offense" : "Defense"} Stance (${formatUsdE6(depositE6)} · ${levLabel})`}
+              {txBusy
+                ? "Signing Devnet Transaction…"
+                : vaultPhase !== "OPEN"
+                  ? "Vault Resolved — Switch or Reset"
+                  : `${appMode === "DEVNET" ? "Sign & " : ""}Arm ${stanceMode === "DUAL" ? "Dual" : stanceMode === "OFFENSE" ? "Offense" : "Defense"} Stance (${formatUsdE6(depositE6)} · ${levLabel})`}
             </button>
           </section>
 
           {/* ZONE 2: LIVE MARKET & PROOF */}
-          <div className="flex flex-col gap-3 lg:col-span-7">
+          <div className="flex flex-col gap-2.5 lg:col-span-7">
             <NoArbCurveCard
               assetSymbol={activeVault.assetPair.replace("-USD", "")}
               spotE6={spotE6}
@@ -820,10 +934,10 @@ export function App() {
               )}
 
               {tickets.length === 0 ? (
-                <div className="mt-2.5 rounded-lg border border-dashed border-slate-800 bg-[#080d16] px-4 py-5 text-center text-xs text-slate-400">
+                <div className="mt-2 rounded-lg border border-dashed border-slate-800 bg-[#080d16] px-4 py-3.5 text-center text-xs text-slate-400">
                   No tickets armed yet. Click{" "}
                   <strong className="text-teal-300">Arm Dual Stance</strong> on the left to lock
-                  your first multi-vault ticket (e.g. $300 on SOL ETF, $200 on FOMC Cut).
+                  your first multi-vault ticket (e.g. $300 on FOMC Hold, $200 on US CPI).
                 </div>
               ) : (
                 <div className="mt-2.5 space-y-1.5">
@@ -874,6 +988,16 @@ export function App() {
                             {tk.mode} · {TIER_NAMES[tk.tier]} · {Number(tk.leverageBps) / 10_000}×
                           </span>
                           <span className="text-slate-200">{formatUsdE6(tk.depositE6)}</span>
+                          {tk.txSignature && (
+                            <a
+                              href={solanaExplorerTxUrl(tk.txSignature)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-0.5 text-[10px] text-teal-300 hover:underline"
+                            >
+                              TX <ExternalLink className="h-2.5 w-2.5" />
+                            </a>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-2">
@@ -914,46 +1038,64 @@ export function App() {
         </main>
 
         {/* Bottom Proof Telemetry Bar */}
-        <footer className="stance-card flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2 font-mono text-[10px] text-slate-400 tabular-nums">
-          <div className="flex flex-wrap items-center gap-3">
-            <a
-              href={solanaExplorerAddressUrl(PM_AMM_PROGRAM_ID)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-teal-300 hover:underline"
-            >
-              pm-AMM: {shortenKey(PM_AMM_PROGRAM_ID)}
-              {devnet?.pmAmmAccountCount !== null && devnet?.pmAmmAccountCount !== undefined
-                ? ` (${devnet.pmAmmAccountCount.toLocaleString()} accts)`
-                : ""}
-              <ExternalLink className="h-2.5 w-2.5" />
-            </a>
-            <a
-              href={solanaExplorerAddressUrl(STANCE_PROGRAM_ID)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-blue-300 hover:underline"
-            >
-              Stance: {shortenKey(STANCE_PROGRAM_ID)} (
-              {devnet?.stanceDeployed ? "DEVNET LIVE" : "BINARY READY"})
-              <ExternalLink className="h-2.5 w-2.5" />
-            </a>
-            {devnet?.slot && <span>Devnet Slot #{devnet.slot.toLocaleString()}</span>}
+        <footer className="stance-card flex flex-col gap-1.5 rounded-xl px-4 py-2 font-mono text-[10px] text-slate-400 tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <a
+                href={solanaExplorerAddressUrl(PM_AMM_PROGRAM_ID)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-teal-300 hover:underline"
+              >
+                pm-AMM: {shortenKey(PM_AMM_PROGRAM_ID)}
+                {devnet?.pmAmmMarketCount !== null && devnet?.pmAmmMarketCount !== undefined
+                  ? ` (${devnet.pmAmmMarketCount.toLocaleString()} mkts)`
+                  : ""}
+                <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+              <a
+                href={solanaExplorerAddressUrl(STANCE_PROGRAM_ID)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-blue-300 hover:underline"
+              >
+                Stance: {shortenKey(STANCE_PROGRAM_ID)} (DEVNET LIVE · Pyth v2)
+                <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+              {devnet?.slot && <span>Devnet Slot #{devnet.slot.toLocaleString()}</span>}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="inline-flex items-center gap-1 text-teal-300">
+                <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+                Max Vault Bad Debt: $0.000000
+              </span>
+              <a
+                href={GITHUB_REPO_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
+              >
+                GitHub <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1 text-teal-300">
-              <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
-              Max Vault Bad Debt: $0.000000
-            </span>
-            <a
-              href={GITHUB_REPO_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-slate-300 hover:text-white"
-            >
-              GitHub <ExternalLink className="h-2.5 w-2.5" />
-            </a>
+          <div className="flex flex-wrap items-center gap-2 border-t border-slate-800/80 pt-1.5">
+            <span className="text-slate-400">Verified Devnet TXs:</span>
+            {VERIFIED_DEVNET_PROOFS.map((p) => (
+              <a
+                key={p.tx}
+                href={solanaExplorerTxUrl(p.tx)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 rounded border border-slate-800 bg-[#080d16] px-2 py-0.5 text-slate-200 hover:border-teal-500/40 hover:text-teal-200"
+              >
+                <span>{p.label}</span>
+                <span className="text-slate-400">({p.detail})</span>
+                <ExternalLink className="h-2.5 w-2.5 text-teal-400" />
+              </a>
+            ))}
           </div>
         </footer>
       </div>

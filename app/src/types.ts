@@ -12,6 +12,12 @@ export interface VaultSeed {
   defaultSpotE6: bigint;
   defaultProbYesE6: bigint; // 50_000..950_000 (1_000_000 = 100%)
   gicotOffsetSec: number;
+  // Verified live Solana Devnet bindings
+  pmAmmMarket: string;
+  pmAmmPool: string;
+  stanceMarket: string;
+  stanceVault: string;
+  devnetWritable: boolean;
   // Seeded counterparty risk pools (5x-normalized micro-USDC per tier) for live crowd-tilt & solvency preview
   baseYesLongRiskE6: [bigint, bigint, bigint];
   baseYesShortRiskE6: [bigint, bigint, bigint];
@@ -68,6 +74,7 @@ export interface ArmedTicket {
   yesStrikeE6: bigint;
   noStrikeE6: bigint;
   claimed: boolean;
+  txSignature?: string;
 }
 
 export interface PayoutBreakdown {
@@ -77,13 +84,24 @@ export interface PayoutBreakdown {
   isDeadRefund: boolean;
 }
 
+export interface LiveVaultOnChain {
+  stanceMarket: string;
+  phase: "Open" | "ActivatedYes" | "ActivatedNo" | "Settled" | "ExpiredRefund";
+  totalDepositedE6: bigint;
+  totalClaimedE6: bigint;
+  yesStrikesE6: [bigint, bigint, bigint];
+  noStrikesE6: [bigint, bigint, bigint];
+}
+
 export interface DevnetSnapshot {
   ok: boolean;
+  source: "GO_API" | "DEVNET_RPC" | "OFFLINE_FALLBACK";
   slot: number | null;
-  pmAmmAccountCount: number | null;
+  pmAmmMarketCount: number | null;
   stanceDeployed: boolean;
   solUsdE6: bigint | null;
   btcUsdE6: bigint | null;
+  vaultsByAddress: Record<string, LiveVaultOnChain>;
   fetchedAtMs: number;
   note: string | null;
 }

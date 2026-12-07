@@ -24,6 +24,10 @@ const (
 	// Scale matches EwanSpark/pmAMM constants.rs (SCALE = 10^12).
 	Scale float64 = 1_000_000_000_000.0
 
+	// RawTokenScale converts 6-decimal SPL raw units to human USDC (10^6).
+	// EwanSpark/pmAMM stores liquidity_param = raw_collateral_u64 * SCALE (10^18 per 1.0 USDC).
+	RawTokenScale float64 = 1_000_000.0
+
 	// TokenScale converts 6-decimal SPL outcome tokens to raw units.
 	TokenDecimals = 6
 
@@ -39,9 +43,37 @@ var (
 
 	ErrInvalidDiscriminator = errors.New("pmamm: account discriminator mismatch")
 	ErrAccountTooShort      = errors.New("pmamm: account data truncated")
-	ErrZeroLiquidity        = errors.New("pmamm: effective liquidity is zero")
+	ErrInvalidBoolByte      = errors.New("pmamm: non-boolean byte (expected 0 or 1)")
+	ErrZeroLiquidity        = errors.New("pmamm: effective liquidity is non-positive or non-finite")
 	ErrAccountNotFound      = errors.New("pmamm: account not found on RPC")
 )
+
+func readInt64LE(b []byte) (int64, error) {
+	var v int64
+	if err := binary.Read(bytes.NewReader(b), binary.LittleEndian, &v); err != nil {
+		return 0, err
+	}
+	return v, nil
+}
+
+func readInt32LE(b []byte) (int32, error) {
+	var v int32
+	if err := binary.Read(bytes.NewReader(b), binary.LittleEndian, &v); err != nil {
+		return 0, err
+	}
+	return v, nil
+}
+
+func parseStrictBool(b byte) (bool, error) {
+	switch b {
+	case 0:
+		return false, nil
+	case 1:
+		return true, nil
+	default:
+		return false, fmt.Errorf("%w: got 0x%02x", ErrInvalidBoolByte, b)
+	}
+}
 
 func anchorDiscriminator(preimage string) [8]byte {
 	sum := sha256.Sum256([]byte(preimage))
@@ -110,16 +142,26 @@ func DecodeMarket(data []byte) (*Market, error) {
 	copy(m.YesMint[:], data[40:72])
 	copy(m.NoMint[:], data[72:104])
 	copy(m.CollateralMint[:], data[104:136])
-	m.ResolutionTime = int64(binary.LittleEndian.Uint64(data[136:144]))
-	m.Resolved = data[144] != 0
-	m.WinningOutcome = data[145] != 0
-	m.OutcomeSet = data[146] != 0
+	var err error
+	if m.ResolutionTime, err = readInt64LE(data[136:144]); err != nil {
+		return nil, fmt.Errorf("pmamm: market resolution_time: %w", err)
+	}
+	if m.Resolved, err = parseStrictBool(data[144]); err != nil {
+		return nil, fmt.Errorf("pmamm: market resolved flag: %w", err)
+	}
+	if m.WinningOutcome, err = parseStrictBool(data[145]); err != nil {
+		return nil, fmt.Errorf("pmamm: market winning_outcome flag: %w", err)
+	}
+	if m.OutcomeSet, err = parseStrictBool(data[146]); err != nil {
+		return nil, fmt.Errorf("pmamm: market outcome_set flag: %w", err)
+	}
 	m.MarketID = binary.LittleEndian.Uint64(data[147:155])
 
-	titleLen := int(binary.LittleEndian.Uint32(data[155:159]))
-	if titleLen < 0 || 159+titleLen+1 > len(data) {
-		return nil, fmt.Errorf("%w: invalid title length %d for buffer %d", ErrAccountTooShort, titleLen, len(data))
+	titleLenU32 := binary.LittleEndian.Uint32(data[155:159])
+	if titleLenU32 > 1024 || int(titleLenU32) > len(data)-160 {
+		return nil, fmt.Errorf("%w: invalid title length %d for buffer %d", ErrAccountTooShort, titleLenU32, len(data))
 	}
+	titleLen := int(titleLenU32)
 	m.Title = string(data[159 : 159+titleLen])
 	m.Bump = data[159+titleLen]
 	return &m, nil
@@ -142,9 +184,16 @@ func DecodePool(data []byte) (*Pool, error) {
 	copy(p.LPMint[:], data[136:168])
 	p.LiquidityParam = decodeU128LE(data[168:184])
 	p.InitialLiquidity = decodeU128LE(data[184:200])
-	p.CreationTime = int64(binary.LittleEndian.Uint64(data[200:208]))
-	p.MaturityTime = int64(binary.LittleEndian.Uint64(data[208:216]))
-	p.IsDynamic = data[216] != 0
+	var err error
+	if p.CreationTime, err = readInt64LE(data[200:208]); err != nil {
+		return nil, fmt.Errorf("pmamm: pool creation_time: %w", err)
+	}
+	if p.MaturityTime, err = readInt64LE(data[208:216]); err != nil {
+		return nil, fmt.Errorf("pmamm: pool maturity_time: %w", err)
+	}
+	if p.IsDynamic, err = parseStrictBool(data[216]); err != nil {
+		return nil, fmt.Errorf("pmamm: pool is_dynamic flag: %w", err)
+	}
 	p.TotalCollateral = binary.LittleEndian.Uint64(data[217:225])
 	p.FeeBps = binary.LittleEndian.Uint16(data[225:227])
 	p.Bump = data[227]
@@ -160,42 +209,67 @@ func decodeU128LE(b []byte) *big.Int {
 	return new(big.Int).SetBytes(be[:])
 }
 
-// EffectiveLiquidity computes L_eff(t) matching EwanSpark/pmAMM pool.rs:
-// Static:  L = liquidity_param / 10^12
-// Dynamic: L_eff(t) = (initial_liquidity / 10^12) * sqrt((T - t) / (T - t_0))
+// EffectiveLiquidity computes human-USDC L_eff(t) matching EwanSpark/pmAMM pool.rs
+// (`liquidity = fixed_point::to_scaled(raw_collateral_u64)` -> human L = raw_L / (SCALE * 10^6)):
+// Static:  L = liquidity_param / (10^12 * 10^6)
+// Dynamic: L_eff(t) = (initial_liquidity / (10^12 * 10^6)) * sqrt((T - t) / (T - t_0))
 func (p *Pool) EffectiveLiquidity(nowUnix int64) float64 {
+	humanDiv := Scale * RawTokenScale
 	if !p.IsDynamic {
-		return u128ToFloat(p.LiquidityParam) / Scale
+		l := u128ToFloat(p.LiquidityParam) / humanDiv
+		if math.IsNaN(l) || math.IsInf(l, 0) || l < 0 {
+			return 0
+		}
+		return l
 	}
 	totalDuration := p.MaturityTime - p.CreationTime
 	remaining := p.MaturityTime - nowUnix
 	if totalDuration <= 0 || remaining <= 0 {
 		return 0
 	}
-	l0 := u128ToFloat(p.InitialLiquidity) / Scale
+	l0 := u128ToFloat(p.InitialLiquidity) / humanDiv
+	if math.IsNaN(l0) || math.IsInf(l0, 0) || l0 <= 0 {
+		return 0
+	}
 	if remaining >= totalDuration {
 		return l0
 	}
-	return l0 * math.Sqrt(float64(remaining)/float64(totalDuration))
+	lEff := l0 * math.Sqrt(float64(remaining)/float64(totalDuration))
+	if math.IsNaN(lEff) || math.IsInf(lEff, 0) || lEff < 0 {
+		return 0
+	}
+	return lEff
 }
 
 func u128ToFloat(v *big.Int) float64 {
-	if v == nil {
+	if v == nil || v.Sign() <= 0 {
 		return 0
 	}
 	f, _ := new(big.Float).SetInt(v).Float64()
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
 	return f
 }
 
 // ImpliedYesProb computes P(YES) = Phi((y - x) / L_eff) from raw 6-decimal SPL reserve balances.
 // Matches EwanSpark/pmAMM invariant.rs:76-83 where x = YES reserve, y = NO reserve.
 func ImpliedYesProb(yesReserveRaw, noReserveRaw uint64, effectiveLiquidity float64) (float64, error) {
-	if effectiveLiquidity <= 0 {
+	if math.IsNaN(effectiveLiquidity) || math.IsInf(effectiveLiquidity, 0) || effectiveLiquidity <= 0 {
 		return 0, ErrZeroLiquidity
 	}
 	x := float64(yesReserveRaw) / 1_000_000.0
 	y := float64(noReserveRaw) / 1_000_000.0
 	z := (y - x) / effectiveLiquidity
+	if math.IsNaN(z) || math.IsInf(z, 0) {
+		if math.IsInf(z, 1) {
+			return 0.999999, nil
+		}
+		if math.IsInf(z, -1) {
+			return 0.000001, nil
+		}
+		return 0, ErrZeroLiquidity
+	}
 	if z > 8.0 {
 		return 0.999999, nil
 	}
@@ -203,6 +277,9 @@ func ImpliedYesProb(yesReserveRaw, noReserveRaw uint64, effectiveLiquidity float
 		return 0.000001, nil
 	}
 	p := NormalCDF(z)
+	if math.IsNaN(p) || math.IsInf(p, 0) {
+		return 0, ErrZeroLiquidity
+	}
 	return math.Max(0.000001, math.Min(0.999999, p)), nil
 }
 
@@ -234,17 +311,54 @@ type Client struct {
 	HTTPClient *http.Client
 }
 
-// NewClient constructs a Solana RPC client targeting the given endpoint (defaulting to Devnet).
+// NewClient constructs a Solana RPC client targeting the given endpoint (defaulting to Devnet)
+// with bounded connection pooling and explicit timeouts ([microservices_patterns-p2-013]).
 func NewClient(endpoint string) *Client {
 	if endpoint == "" {
 		endpoint = "https://api.devnet.solana.com"
 	}
+	tr := &http.Transport{
+		MaxIdleConns:          32,
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       60 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 6 * time.Second,
+	}
 	return &Client{
 		Endpoint: endpoint,
 		HTTPClient: &http.Client{
-			Timeout: 8 * time.Second,
+			Timeout:   8 * time.Second,
+			Transport: tr,
 		},
 	}
+}
+
+// FetchSlot retrieves the current confirmed Solana slot.
+func (c *Client) FetchSlot(ctx context.Context) (uint64, error) {
+	reqPayload := rpcRequest{
+		JSONRPC: "2.0",
+		ID:      1,
+		Method:  "getSlot",
+		Params:  []any{map[string]any{"commitment": "confirmed"}},
+	}
+	body, err := c.doRPC(ctx, reqPayload)
+	if err != nil {
+		return 0, err
+	}
+	var resp struct {
+		Result uint64 `json:"result"`
+		Error  *struct {
+			Code    int    `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return 0, fmt.Errorf("pmamm: decode slot: %w", err)
+	}
+	if resp.Error != nil {
+		return 0, fmt.Errorf("pmamm: rpc error %d: %s", resp.Error.Code, resp.Error.Message)
+	}
+	return resp.Result, nil
 }
 
 type rpcRequest struct {

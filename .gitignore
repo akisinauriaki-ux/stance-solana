@@ -12,6 +12,8 @@ test-ledger/
 **/*.so
 **/*-keypair.json
 id.json
+scripts/.keys/
+docs/*.partial.json
 .env
 .env.*
 

@@ -1,10 +1,10 @@
 package pmamm
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"math"
 	"math/big"
 	"net/http"
@@ -84,6 +84,7 @@ func buildMockPoolBytes(lParam, lInit *big.Int, createT, matT int64, isDynamic b
 }
 
 func TestDecodeMarketAndPool(t *testing.T) {
+	t.Parallel()
 	rawM := buildMockMarketBytes("SOL Spot ETF Approved?", 1796750000, true, true, true, 42)
 	m, err := DecodeMarket(rawM)
 	if err != nil {
@@ -93,6 +94,15 @@ func TestDecodeMarketAndPool(t *testing.T) {
 		t.Fatalf("unexpected decoded market: %+v", m)
 	}
 
+	// Non-boolean flag bytes (0x02..0xFF) must be rejected identically to Rust pm_amm_reader.rs.
+	for _, offset := range []int{144, 145, 146} {
+		bad := append([]byte(nil), rawM...)
+		bad[offset] = 2
+		if _, err := DecodeMarket(bad); !errors.Is(err, ErrInvalidBoolByte) {
+			t.Fatalf("offset %d: expected ErrInvalidBoolByte, got %v", offset, err)
+		}
+	}
+
 	// Corrupt discriminator must be rejected.
 	rawM[0] ^= 0xFF
 	if _, err := DecodeMarket(rawM); err == nil {
@@ -100,7 +110,8 @@ func TestDecodeMarketAndPool(t *testing.T) {
 	}
 
 	// Pool decode + dynamic liquidity L_eff = L_0 * sqrt((T-t)/(T-t0)).
-	l0 := new(big.Int).Mul(big.NewInt(1_000), big.NewInt(1_000_000_000_000)) // L = 1000 * 10^12
+	// EwanSpark/pmAMM stores liquidity_param = raw_collateral_u64 * SCALE (1000 USDC = 1000 * 10^6 * 10^12).
+	l0 := new(big.Int).Mul(big.NewInt(1_000_000_000), big.NewInt(1_000_000_000_000))
 	rawP := buildMockPoolBytes(l0, l0, 1000, 2000, true, 50_000_000, 30)
 	p, err := DecodePool(rawP)
 	if err != nil {
@@ -109,6 +120,12 @@ func TestDecodeMarketAndPool(t *testing.T) {
 	if !p.IsDynamic || p.FeeBps != 30 || p.TotalCollateral != 50_000_000 {
 		t.Fatalf("unexpected decoded pool: %+v", p)
 	}
+	badP := append([]byte(nil), rawP...)
+	badP[216] = 0xFF
+	if _, err := DecodePool(badP); !errors.Is(err, ErrInvalidBoolByte) {
+		t.Fatalf("expected ErrInvalidBoolByte for malformed pool is_dynamic, got %v", err)
+	}
+
 	// At t = 1750, remaining = 250 / 1000 = 0.25 -> sqrt(0.25) = 0.5 -> L_eff = 500.
 	lEff := p.EffectiveLiquidity(1750)
 	if math.Abs(lEff-500.0) > 1e-6 {
@@ -117,6 +134,7 @@ func TestDecodeMarketAndPool(t *testing.T) {
 }
 
 func TestImpliedYesProbMatchesGaussianCDF(t *testing.T) {
+	t.Parallel()
 	// Equal YES and NO reserves -> P(YES) = Phi(0) = 0.5.
 	p, err := ImpliedYesProb(100_000_000, 100_000_000, 500.0)
 	if err != nil {
@@ -135,15 +153,83 @@ func TestImpliedYesProbMatchesGaussianCDF(t *testing.T) {
 		t.Fatalf("expected Phi(1.0)~=0.841345, got %f", pHigh)
 	}
 
-	// Zero liquidity must error.
-	if _, err := ImpliedYesProb(100, 100, 0); err == nil {
-		t.Fatalf("expected error on zero liquidity")
+	// Non-positive, NaN, and Inf liquidity must fail cleanly.
+	for _, badL := range []float64{0, -10.0, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if _, err := ImpliedYesProb(100, 100, badL); !errors.Is(err, ErrZeroLiquidity) {
+			t.Fatalf("liquidity=%v: expected ErrZeroLiquidity, got %v", badL, err)
+		}
+	}
+
+	// Near-expiry tiny L_eff must clamp cleanly without NaN/Inf.
+	pClamp, err := ImpliedYesProb(100_000_000, 900_000_000, 1e-300)
+	if err != nil || pClamp != 0.999999 {
+		t.Fatalf("expected clean clamp 0.999999, got %v (err=%v)", pClamp, err)
 	}
 }
 
-func TestRPCClientFetchLiveSnapshot(t *testing.T) {
-	rawM := buildMockMarketBytes("FOMC 25bps Cut?", 1800000000, false, false, false, 7)
+func TestDecodePythPriceV2(t *testing.T) {
+	t.Parallel()
+	buildPyth := func(level byte, price int64, conf uint64, expo int32) []byte {
+		buf := make([]byte, 133)
+		copy(buf[0:8], pythPriceUpdateV2Disc[:])
+		buf[40] = level
+		buf[41] = 0xef
+		binary.LittleEndian.PutUint64(buf[73:81], uint64(price))
+		binary.LittleEndian.PutUint64(buf[81:89], conf)
+		binary.LittleEndian.PutUint32(buf[89:93], uint32(expo))
+		binary.LittleEndian.PutUint64(buf[93:101], 1796633312)
+		binary.LittleEndian.PutUint64(buf[125:133], 530208042)
+		return buf
+	}
+
+	p, err := DecodePythPriceV2(buildPyth(1, 6271549599, 1049599, -8))
+	if err != nil {
+		t.Fatalf("DecodePythPriceV2 failed: %v", err)
+	}
+	if p.PriceE6 != 62_715_495 || p.PostedSlot != 530208042 {
+		t.Fatalf("unexpected normalized Pyth price: %+v", p)
+	}
+	if _, err := DecodePythPriceV2(buildPyth(0, 6271549599, 1049599, -8)); !errors.Is(err, ErrPythNotFullyVerified) {
+		t.Fatalf("expected ErrPythNotFullyVerified, got %v", err)
+	}
+	if _, err := DecodePythPriceV2(buildPyth(1, 10000, 300, -8)); !errors.Is(err, ErrPythConfidenceTooWide) {
+		t.Fatalf("expected ErrPythConfidenceTooWide, got %v", err)
+	}
+	if _, err := DecodePythPriceV2(buildPyth(1, -5, 1, -8)); !errors.Is(err, ErrInvalidPythData) {
+		t.Fatalf("expected ErrInvalidPythData on negative price, got %v", err)
+	}
+}
+
+func FuzzDecodeMarket(f *testing.F) {
+	f.Add(buildMockMarketBytes("SOL Spot ETF?", 1796750000, false, false, false, 1))
+	f.Add([]byte{0, 1, 2, 3})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		m, err := DecodeMarket(data)
+		if err == nil && m == nil {
+			t.Fatal("nil market with nil error")
+		}
+	})
+}
+
+func FuzzDecodePool(f *testing.F) {
 	l0 := new(big.Int).Mul(big.NewInt(1_000), big.NewInt(1_000_000_000_000))
+	f.Add(buildMockPoolBytes(l0, l0, 1000, 2000, true, 50_000_000, 30))
+	f.Add([]byte{0, 1, 2, 3})
+	f.Fuzz(func(t *testing.T, data []byte) {
+		p, err := DecodePool(data)
+		if err == nil {
+			lEff := p.EffectiveLiquidity(1500)
+			if math.IsNaN(lEff) || math.IsInf(lEff, 0) || lEff < 0 {
+				t.Fatalf("invalid EffectiveLiquidity: %v", lEff)
+			}
+		}
+	})
+}
+
+func TestRPCClientFetchLiveSnapshot(t *testing.T) {
+	t.Parallel()
+	rawM := buildMockMarketBytes("FOMC 25bps Cut?", 1800000000, false, false, false, 7)
+	l0 := new(big.Int).Mul(big.NewInt(1_000_000_000), big.NewInt(1_000_000_000_000)) // 1000 USDC * 10^6 * 10^12
 	rawP := buildMockPoolBytes(l0, l0, 1700000000, 2000000000, false, 100_000_000, 0)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -193,7 +279,7 @@ func TestRPCClientFetchLiveSnapshot(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient(srv.URL)
-	snap, err := client.FetchLiveSnapshot(context.Background(), "MockMarketKey", "MockPoolKey")
+	snap, err := client.FetchLiveSnapshot(t.Context(), "MockMarketKey", "MockPoolKey")
 	if err != nil {
 		t.Fatalf("FetchLiveSnapshot failed: %v", err)
 	}

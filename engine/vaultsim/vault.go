@@ -3,6 +3,7 @@ package vaultsim
 import (
 	"errors"
 	"fmt"
+	"math"
 	"math/big"
 
 	"stance-engine/pricing"
@@ -515,7 +516,11 @@ func (v *Vault) settleBranch(
 
 		rcpt.MatchedCollateral = matchedRisk
 		rcpt.UnmatchedRefund = safeUntouched
-		rcpt.SignedPnLE6 = int64(gain)
+		if gain <= math.MaxInt64 {
+			rcpt.SignedPnLE6 = int64(gain)
+		} else {
+			rcpt.SignedPnLE6 = math.MaxInt64
+		}
 		rcpt.PayoutE6 = safeUntouched + matchedRisk + gain
 		return rcpt, nil
 	}
@@ -533,7 +538,11 @@ func (v *Vault) settleBranch(
 
 	rcpt.MatchedCollateral = matchedRisk
 	rcpt.UnmatchedRefund = safeUntouched
-	rcpt.SignedPnLE6 = -int64(loss)
+	if loss <= math.MaxInt64 {
+		rcpt.SignedPnLE6 = -int64(loss)
+	} else {
+		rcpt.SignedPnLE6 = -math.MaxInt64
+	}
 	rcpt.PayoutE6 = safeUntouched + (matchedRisk - loss)
 	return rcpt, nil
 }

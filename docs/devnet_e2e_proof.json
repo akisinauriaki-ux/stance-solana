@@ -1,0 +1,280 @@
+{
+  "generatedAt": "2026-12-07T09:16:32.838Z",
+  "rpc": "https://api.devnet.solana.com",
+  "stanceProgram": "7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5",
+  "pmAmmProgram": "EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV",
+  "pythSolUsd": "7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE",
+  "pythBtcUsd": "4cSM2e6rvbGQUFiJbqytoVMi5GgghSMr8LwVrT9VPSPo",
+  "collateralMint": "6kta4BgVao1FJATXB11SPYRRTvrUM8QaAKXxm2ZuFTjf",
+  "wallets": {
+    "alice": "CtHQ631XiZtRDQi1ZowoTDQG45zVMwmqPAQbFNUxp8TH",
+    "bob": "BXLVqTvPCmvUhPhqvJ4wnyAgmdTubUhrFLMCnJPfxe7D",
+    "carol": "48Li72kKZ9DSQfg4B5789UcbA5V121fVKrEnQSouZr2p",
+    "dave": "352Pap7WZFF3apMJBrso3SsM3kszk2BDSPXqr4R136gK",
+    "erin": "DJwMb2zhpc1A1FFKDR7nfFPUyF52RM1x9DnpzyhAxUeu"
+  },
+  "marketA": {
+    "pmMarketId": "296",
+    "pmMarket": "2BAxzXNgixHttb62zzudshiFGWiAJxXL1XG22iKkFSkM",
+    "pmPool": "7RtB7xZnmgYcRhNiofLsaKjKAUuVwKuCXU63cjbvdHLz",
+    "stanceMarket": "A2cryU5BL6aknqQw29Bu2Naj5VcvoErRgHivNXGdt5nu",
+    "vault": "2EzYwTWEmNtDoSNtZDFK7r8DpGZLSV9Zpmh1wi1hiBw4",
+    "spotAnchorE6": "62551541",
+    "yesStrikesE6": [
+      "65053602",
+      "67055251",
+      "69557313"
+    ],
+    "noStrikesE6": [
+      "58798448",
+      "55795974",
+      "52042882"
+    ],
+    "final": {
+      "phase": "Settled",
+      "winningYes": true,
+      "settlementPriceE6": "62641145",
+      "settlementPublishTs": 1796634939,
+      "totalDeposited": "650000000",
+      "totalClaimed": "650000000"
+    },
+    "vaultRemaining": "0",
+    "payouts": {
+      "alice": {
+        "deposit": "300000000",
+        "payout": "234172200",
+        "pnl": "$-65.827800"
+      },
+      "bob": {
+        "deposit": "200000000",
+        "payout": "265827800",
+        "pnl": "$65.827800"
+      },
+      "carol": {
+        "deposit": "150000000",
+        "payout": "150000000",
+        "pnl": "$0.000000"
+      }
+    }
+  },
+  "marketB": {
+    "pmMarketId": "294",
+    "pmMarket": "6nZ45zJBQM46y4bmxrin65mr2EhzVPid7MK6g8S1Z9Jc",
+    "stanceMarket": "5cLkqi1wD3HmYoJRJpaiYtSeVZdf8oUTLVavTyxDNjWQ",
+    "vault": "6seLkX8YhQSzzuozGgH8tQJvZkMX9G9AqFUF7SSNPXrE",
+    "setupTxs": {
+      "createMarket": "57SAYzNqG7szqE6tT51rw9hLV65btLxL8MRx6UFWe5bWkLtWB1fCYPhRZVNoRz5RzFYKyYUwmzv5Y49K3Xnzebrh",
+      "initPool": "bw4S5PzYq82SCoRkMzYnJ7Yq5xd9Wmj91sQ9FzngSemSjaHskmkfDQprQWTZ7i2jXGMAzmiQCNc5mSc9FX2dUL1",
+      "initStance": "3sJjooS8m9cJzqEkDDFo38ndUcEf2sF42g6Q1T5Q6dxAogMWLPKZhNzxg6UUDwKJkGWSY3gyk6MuNd1VQ2M34WTu",
+      "erinArm": "2UGbaS99MTaTkgjf6vETfLAcKR2EnLVEjrFYoGhL7hMWZabRp6J67vxnEMDN55Vc9FDmsrCH318vPKGmkH7p2Hie",
+      "expireMarket": "3Quo3QmLCefpfgmrCt9tFqkvo8Tir32WEPwz3EDt36swQA9bMdgfi45UbHPyY3eZWSuku4HBJcmYAKvVXVTFQ2KQ",
+      "erinClaim": "4ABuJEU3tKA3ALNGx3knrkHB7vKVMb3vfhLbirM5U9q9WWLXMvDr7tyX6GF7XFUTzsJNdpK3KpCRaBvjogt8TdE"
+    },
+    "final": {
+      "phase": "ExpiredRefund",
+      "winningYes": false,
+      "settlementPriceE6": "0",
+      "settlementPublishTs": 0,
+      "totalDeposited": "50000000",
+      "totalClaimed": "50000000"
+    },
+    "erinRefund": "50000000"
+  },
+  "liveThirdPartyVaults": [
+    {
+      "label": "Market C — FOMC holds rates steady",
+      "pmMarket": "F1o6PWKLFvite4DuaCUfWY34iKmL6vJQpNu4JoxDJygS",
+      "pmPool": "4MZbPVZCg4Lqw9MdaVrKudNmDGj5UYBcVgz5mTxir6ut",
+      "stanceMarket": "AijAsj7EbEpwrPoY3WfNMpo1wVH4mMgCrGd6jw26QdMP",
+      "vault": "6yHJvGCKPYCnojcf1xLu7J1uydZvPSvwUMXfJNW7ZWok",
+      "spotE6": "62728373",
+      "yesStrikesE6": [
+        "65112051",
+        "67018993",
+        "69402671"
+      ],
+      "noStrikesE6": [
+        "58839213",
+        "55727886",
+        "51838727"
+      ],
+      "state": {
+        "phase": "Open",
+        "winningYes": false,
+        "settlementPriceE6": "0",
+        "settlementPublishTs": 0,
+        "totalDeposited": "200000000",
+        "totalClaimed": "0"
+      }
+    },
+    {
+      "label": "Market D — US CPI YoY >= 3.1%",
+      "pmMarket": "9SfdmFVnXT6yQCqu2qMkw7Hi2LH6ozgnnMnXTHHtXjML",
+      "pmPool": "C5PpXkWyP8bpRXdfCZcVfPa99Mm14EtkBMymUyvniwG4",
+      "stanceMarket": "6gTcMaPzf37UzkeQNe3Jrn1uNNzy6UWCwR7prYU5H1EJ",
+      "vault": "FjcR2X4j2i1j3vJaUnRn5JQKwsfvr8Do7ywbY5wfEsrW",
+      "spotE6": "48614896398",
+      "yesStrikesE6": [
+        "51288715699",
+        "53427771141",
+        "56101590443"
+      ],
+      "noStrikesE6": [
+        "46427226060",
+        "44677089789",
+        "42489419451"
+      ],
+      "state": {
+        "phase": "Open",
+        "winningYes": false,
+        "settlementPriceE6": "0",
+        "settlementPublishTs": 0,
+        "totalDeposited": "100000000",
+        "totalClaimed": "0"
+      }
+    }
+  ],
+  "steps": [
+    {
+      "step": "pm-AMM create_market #296 \"SOL ETF weekly inflows > $250M? (Stance Live Proof)\"",
+      "sig": "CDpyZDkwfWxZMKfNpkTh5nsaHfDPFd3KPoYuuPTyVy7bzn4NR9Wj2c3fBDeTVwDrx37MzASxJTkQGhkXBDRyhd2",
+      "explorer": "https://explorer.solana.com/tx/CDpyZDkwfWxZMKfNpkTh5nsaHfDPFd3KPoYuuPTyVy7bzn4NR9Wj2c3fBDeTVwDrx37MzASxJTkQGhkXBDRyhd2?cluster=devnet",
+      "pmMarket": "2BAxzXNgixHttb62zzudshiFGWiAJxXL1XG22iKkFSkM",
+      "marketId": "296"
+    },
+    {
+      "step": "pm-AMM initialize_pool #296 (50 dUSDC, dynamic, P(YES)=60%)",
+      "sig": "31rMU2C7z5SM62nWEJY7aSJnLciDojwSDvAADL31R4VdRZbeePzWbGy8obxikkL762Bt679Z4VJ3kgosNBQ6Rocr",
+      "explorer": "https://explorer.solana.com/tx/31rMU2C7z5SM62nWEJY7aSJnLciDojwSDvAADL31R4VdRZbeePzWbGy8obxikkL762Bt679Z4VJ3kgosNBQ6Rocr?cluster=devnet",
+      "pmPool": "7RtB7xZnmgYcRhNiofLsaKjKAUuVwKuCXU63cjbvdHLz"
+    },
+    {
+      "step": "Stance initialize_market A (Pyth SOL/USD feed, 3-tier strikes)",
+      "sig": "pdbht8WGKM3RfUMthp3ixCLtrvzUU6z52LXfkQQdmDi9as6bDYBESjPympUcmQzaUCWpcu1QBtc82TDaEpeTUpJ",
+      "explorer": "https://explorer.solana.com/tx/pdbht8WGKM3RfUMthp3ixCLtrvzUU6z52LXfkQQdmDi9as6bDYBESjPympUcmQzaUCWpcu1QBtc82TDaEpeTUpJ?cluster=devnet",
+      "stanceMarket": "A2cryU5BL6aknqQw29Bu2Naj5VcvoErRgHivNXGdt5nu",
+      "vault": "2EzYwTWEmNtDoSNtZDFK7r8DpGZLSV9Zpmh1wi1hiBw4",
+      "spotE6": "62551541",
+      "yesStrikesE6": [
+        "65053602",
+        "67055251",
+        "69557313"
+      ],
+      "noStrikesE6": [
+        "58798448",
+        "55795974",
+        "52042882"
+      ],
+      "gicotTs": 1796634855,
+      "resolutionTs": 1796634915,
+      "settlementTs": 1796634930
+    },
+    {
+      "step": "arm_stance stale strike guard (front-run defense)",
+      "expectedError": "StrikeSlippageMismatch",
+      "rejected": true,
+      "errorMatched": true,
+      "actual": "StrikeSlippageMismatch"
+    },
+    {
+      "step": "alice arm_stance — Dual Stance $300 (YES long + NO short, Fair tier, 5x)",
+      "sig": "WwxRU8Qs3EhT6r8j51byUXApSFPn7zPMqT325NooLqNdJ3L8z8sVupMERgPJgnNSVFVnLp4JGSBaztHjHp7rZvP",
+      "explorer": "https://explorer.solana.com/tx/WwxRU8Qs3EhT6r8j51byUXApSFPn7zPMqT325NooLqNdJ3L8z8sVupMERgPJgnNSVFVnLp4JGSBaztHjHp7rZvP?cluster=devnet"
+    },
+    {
+      "step": "bob arm_stance — $200 YES short (Fair tier, 5x)",
+      "sig": "5bnowetug953mzz9Ta1EKxFuj8ahvF4Doq4g6bp1LFdSo5U7jdD8ieKbdHaZ1bqNdQbCyqxF5xeyc39nARSK8TPE",
+      "explorer": "https://explorer.solana.com/tx/5bnowetug953mzz9Ta1EKxFuj8ahvF4Doq4g6bp1LFdSo5U7jdD8ieKbdHaZ1bqNdQbCyqxF5xeyc39nARSK8TPE?cluster=devnet"
+    },
+    {
+      "step": "carol arm_stance — $150 NO long (Fair tier, 5x — dead branch)",
+      "sig": "kgtLEKELNKL69s8kPu9sRkB2zZ1mH52H5vj8YYjdqEcCWwKUMK9orFAfkvuMqVxGT9cGLG3EWCd4RQEjymX5TQr",
+      "explorer": "https://explorer.solana.com/tx/kgtLEKELNKL69s8kPu9sRkB2zZ1mH52H5vj8YYjdqEcCWwKUMK9orFAfkvuMqVxGT9cGLG3EWCd4RQEjymX5TQr?cluster=devnet"
+    },
+    {
+      "step": "dave arm_stance — $100 YES long (Safe tier, 3x)",
+      "sig": "5gBf5AoUTHNmk1opH52FFSuwb1TAjGvpoMQVYTtDDUk6bGq8LoFgzLfVJzz3yzXxgzRqb2TBHgSEtH88Y1ikR45Y",
+      "explorer": "https://explorer.solana.com/tx/5gBf5AoUTHNmk1opH52FFSuwb1TAjGvpoMQVYTtDDUk6bGq8LoFgzLfVJzz3yzXxgzRqb2TBHgSEtH88Y1ikR45Y?cluster=devnet"
+    },
+    {
+      "step": "dave disarm_stance — pre-GICOT exit (100% refund + rent closed)",
+      "sig": "3J7a189UycAgynLLfxF69mGVG5GPnykK8AG7s2q3zFgsAKXCG8XYDiKSzvUTojv61WierPs5gXQo4ei2e5ZVigNW",
+      "explorer": "https://explorer.solana.com/tx/3J7a189UycAgynLLfxF69mGVG5GPnykK8AG7s2q3zFgsAKXCG8XYDiKSzvUTojv61WierPs5gXQo4ei2e5ZVigNW?cluster=devnet"
+    },
+    {
+      "step": "arm_stance after GICOT cutoff",
+      "expectedError": "GicotPassed",
+      "rejected": true,
+      "errorMatched": true,
+      "actual": "GicotPassed"
+    },
+    {
+      "step": "pm-AMM resolve_market A -> YES",
+      "sig": "4B55vVhVtNeJqugwSVzrLfL2YWZpqTNGM6EkpPWcXw7bfRrF8rAvc8KeLCZjdQbtkPymdBQiM3w5nWCVH5mAYYHj",
+      "explorer": "https://explorer.solana.com/tx/4B55vVhVtNeJqugwSVzrLfL2YWZpqTNGM6EkpPWcXw7bfRrF8rAvc8KeLCZjdQbtkPymdBQiM3w5nWCVH5mAYYHj?cluster=devnet"
+    },
+    {
+      "step": "sync_resolution A — permissionless crank (by carol)",
+      "sig": "2fLQax1efWwxB5ACaE2gG33WufnCDLcFJG3RwFgH27ZceeU7obqaTEAERUkXXYhrBzXA9iF2RJ3PrjJTnTFZ5ZPs",
+      "explorer": "https://explorer.solana.com/tx/2fLQax1efWwxB5ACaE2gG33WufnCDLcFJG3RwFgH27ZceeU7obqaTEAERUkXXYhrBzXA9iF2RJ3PrjJTnTFZ5ZPs?cluster=devnet"
+    },
+    {
+      "step": "settle_market A — permissionless Pyth PriceUpdateV2 SOL/USD (by bob)",
+      "sig": "KUwiRnp2c1S6YnZJeL8edmYzGdAcgB6SvjhZwJmTPgc7dQ5XD5NEzyZgBEaALxKKZoys3eqswXy8boiH11LyEFV",
+      "explorer": "https://explorer.solana.com/tx/KUwiRnp2c1S6YnZJeL8edmYzGdAcgB6SvjhZwJmTPgc7dQ5XD5NEzyZgBEaALxKKZoys3eqswXy8boiH11LyEFV?cluster=devnet"
+    },
+    {
+      "step": "alice claim_payout A (conserved payout + rent closed)",
+      "sig": "T7X9kjPfZgvyazCVvNyK2hcVvzqi2aSHe9eszFrvJj59FAsdrmCuZ3ypXb2GozkfLiEgqnXvrLpkjneBYZYwbzz",
+      "explorer": "https://explorer.solana.com/tx/T7X9kjPfZgvyazCVvNyK2hcVvzqi2aSHe9eszFrvJj59FAsdrmCuZ3ypXb2GozkfLiEgqnXvrLpkjneBYZYwbzz?cluster=devnet"
+    },
+    {
+      "step": "bob claim_payout A (conserved payout + rent closed)",
+      "sig": "32YdeEUqkge2xihMPh5FsKWetuVD8rvvrUTJ7gGAr9yJM9wfdF3tKRcMpKunNYSK5peUrep8wHqk9sZvxhEBcm63",
+      "explorer": "https://explorer.solana.com/tx/32YdeEUqkge2xihMPh5FsKWetuVD8rvvrUTJ7gGAr9yJM9wfdF3tKRcMpKunNYSK5peUrep8wHqk9sZvxhEBcm63?cluster=devnet"
+    },
+    {
+      "step": "carol claim_payout A (conserved payout + rent closed)",
+      "sig": "3UR81jLGVPTXw7nDn242XwHVpxJY8GBrQFp7gBtppbp2Ct3pdBAWgnT3ytxZnH7fE8uz2qDFYM8EYNDPLWsJd9nD",
+      "explorer": "https://explorer.solana.com/tx/3UR81jLGVPTXw7nDn242XwHVpxJY8GBrQFp7gBtppbp2Ct3pdBAWgnT3ytxZnH7fE8uz2qDFYM8EYNDPLWsJd9nD?cluster=devnet"
+    },
+    {
+      "step": "double claim_payout (alice)",
+      "expectedError": "AccountNotInitialized",
+      "rejected": true,
+      "errorMatched": true,
+      "actual": "AccountNotInitialized"
+    },
+    {
+      "step": "Stance initialize_market (Market C — FOMC holds rates steady)",
+      "sig": "owcNEcrbxgkKDBM4KsjHuY2999JGAbG7quGchJ9bMXWM1bAUFY7g3BV5CCL87jpkWx8JGR2NTbyiHa8gxrMgs4K",
+      "explorer": "https://explorer.solana.com/tx/owcNEcrbxgkKDBM4KsjHuY2999JGAbG7quGchJ9bMXWM1bAUFY7g3BV5CCL87jpkWx8JGR2NTbyiHa8gxrMgs4K?cluster=devnet",
+      "stanceMarket": "AijAsj7EbEpwrPoY3WfNMpo1wVH4mMgCrGd6jw26QdMP",
+      "vault": "6yHJvGCKPYCnojcf1xLu7J1uydZvPSvwUMXfJNW7ZWok",
+      "pmMarket": "F1o6PWKLFvite4DuaCUfWY34iKmL6vJQpNu4JoxDJygS"
+    },
+    {
+      "step": "alice arm_stance on FOMC vault — $120 Dual Stance (live open)",
+      "sig": "512BPpqWnHizRGn4pbVrxQRwxF8n9mRSYfByV7gsr3d2p7G4gYWwGM9KmBTuCJMnDW4tSM48aSLK9GTb947ANexD",
+      "explorer": "https://explorer.solana.com/tx/512BPpqWnHizRGn4pbVrxQRwxF8n9mRSYfByV7gsr3d2p7G4gYWwGM9KmBTuCJMnDW4tSM48aSLK9GTb947ANexD?cluster=devnet"
+    },
+    {
+      "step": "bob arm_stance on FOMC vault — $80 YES short (live open)",
+      "sig": "5jVVaCUPcJ2iod8bk8KUkvjShsPmiVHJWsHPMMTxK46ZSYZ4QHDJGwhKdzJsCzynZL85DrQ1a4iDs5ypgQxAPtFN",
+      "explorer": "https://explorer.solana.com/tx/5jVVaCUPcJ2iod8bk8KUkvjShsPmiVHJWsHPMMTxK46ZSYZ4QHDJGwhKdzJsCzynZL85DrQ1a4iDs5ypgQxAPtFN?cluster=devnet"
+    },
+    {
+      "step": "Stance initialize_market (Market D — US CPI YoY >= 3.1%)",
+      "sig": "5Hy7tYc8qguYpMvS3hSD7jE5JcRp31ZoRw2MmxaMq5rBRqrv24sEuuSkKmhURNqKDrF5w5TsFyhPzebA64ycRXRt",
+      "explorer": "https://explorer.solana.com/tx/5Hy7tYc8qguYpMvS3hSD7jE5JcRp31ZoRw2MmxaMq5rBRqrv24sEuuSkKmhURNqKDrF5w5TsFyhPzebA64ycRXRt?cluster=devnet",
+      "stanceMarket": "6gTcMaPzf37UzkeQNe3Jrn1uNNzy6UWCwR7prYU5H1EJ",
+      "vault": "FjcR2X4j2i1j3vJaUnRn5JQKwsfvr8Do7ywbY5wfEsrW",
+      "pmMarket": "9SfdmFVnXT6yQCqu2qMkw7Hi2LH6ozgnnMnXTHHtXjML"
+    },
+    {
+      "step": "carol arm_stance on CPI vault — $100 NO long (live open)",
+      "sig": "z79bzCh1DWffKYhfF9VFRS731ENbbLnJ8rnFEayFGyBqToHL7AnNQNHRnqa5tQFVBLrFBNAsS4Fyr1LicdK7FwB",
+      "explorer": "https://explorer.solana.com/tx/z79bzCh1DWffKYhfF9VFRS731ENbbLnJ8rnFEayFGyBqToHL7AnNQNHRnqa5tQFVBLrFBNAsS4Fyr1LicdK7FwB?cluster=devnet"
+    }
+  ]
+}

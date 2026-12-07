@@ -1,7 +1,9 @@
 # Stance — System Architecture & Formal Invariants
 
-> **Stack:** Rust / Anchor `0.31.1` (Solana Devnet) + Go `1.22+` (Pricing / Keeper / 10k-Run Stress Engine) + TypeScript / React / Vite (Single-Screen Cockpit)  
-> **Live Devnet Dependency:** `EwanSpark/pmAMM` — Program ID `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`
+> **Stack:** Rust / Anchor `0.31.1` (Solana Devnet, `sBPF v3`) + Go `1.26` (Zero-Dep Pricing / Devnet Poller / REST API / 10k-Run Stress Engine) + React 19 / TypeScript / Vite (Single-Screen Cockpit)  
+> **Deployed Stance Program (Slot `530208042`):** `7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5`  
+> **Live `EwanSpark/pmAMM` Dependency:** `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`  
+> **Live Pyth Solana Receiver (`PriceUpdateV2`):** `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`
 
 ---
 
@@ -10,200 +12,166 @@
 ```mermaid
 flowchart LR
     subgraph Devnet["Solana Devnet"]
-        PM["EwanSpark/pmAMM\nEvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV\n(Market + Pool PDAs)"]
-        PYTH["Spot Oracle / Pyth SOL-USD\n(or Verified Devnet Price Feed)"]
-        STANCE["Stance Vault Program\nAnchor 0.31.1 (<=600 LOC)\nStanceMarket + StancePosition PDAs\nUSDC Vault SPL Account"]
-        PM -->|"Zero-CPI Borsh Read\n(Owner + 8B Discriminator Check)"| STANCE
-        PYTH -->|"Spot Entry / Exit Price"| STANCE
+        PM["EwanSpark/pmAMM\nEvWE8...75yV\n(Registry + Market + Pool PDAs)"]
+        PYTH["Pyth Receiver PriceUpdateV2\nrec5E...LtFJ\n(SOL/USD & BTC/USD Feeds)"]
+        STANCE["Stance Vault Program\n7kJ7B...jED5 (Anchor 0.31.1 · 1,266 LOC)\nStanceMarket + StancePosition PDAs\nIsolated SPL dUSDC Vaults"]
+        PM -->|"Zero-CPI Borsh Read\n(Owner + 8B Disc + Pool Link)"| STANCE
+        PYTH -->|"Permissionless PriceUpdateV2\n(Full Verif · conf <= 200bps · <=120s)"| STANCE
     end
 
     subgraph GoEngine["Go Engine (engine/)"]
-        READER["Devnet RPC Poller\npm-AMM Reserves + Pool L_eff"]
-        SOLVER["No-Arbitrage 3-Tier Strike Solver\np*F_YES + (1-p)*F_NO = S_0\n+ Crowd-Tilt Bonus"]
-        STRESS["10,000-Run Invariant & Whipsaw\nConservation Verifier (go test -race)"]
-        API["REST / WebSocket API\n+ Demo Crank / Rumor Simulator"]
+        READER["Cached 15s Devnet Poller\nCircuit Breaker + Jitter Backoff\npm-AMM Gaussian p(t) + Pyth v2"]
+        SOLVER["No-Arbitrage 3-Tier Strike Solver\np·F_YES + (1-p)·F_NO = S_0\n+ Crowd-Tilt Bonus"]
+        STRESS["10,000-Run Invariant & Whipsaw\nConservation Suite + Fuzzers"]
+        API["Hardened REST API\nPer-IP Rate Limiter + Timeouts\n/api/v1/snapshot · /strikes · /crash-test"]
         READER --> SOLVER --> API
     end
 
-    subgraph Frontend["Cockpit UI (app/)"]
-        UI["React + TS + Vite\nOffense / Defense / Dual Stance\n3-Tier Strikes + Poka-Yoke Preview\n-12% Rumor Crash-Test"]
+    subgraph Frontend["Single-Screen Cockpit (app/)"]
+        UI["React 19 + TS + Vite (GitHub Pages)\nOffense / Defense / Dual Stance\n100% BigInt Math + 1-RPC Telemetry\nLazy Phantom/Solflare arm_stance TX"]
     end
 
     PM -->|"RPC Account Fetch"| READER
-    STANCE -->|"RPC State Sync"| READER
-    API <-->|"JSON / WS"| UI
-    UI -->|"Wallet TX (Devnet) or Sim (Demo)"| STANCE
+    PYTH -->|"RPC Account Fetch"| READER
+    API -.->|"Optional VITE_STANCE_API_URL"| UI
+    STANCE -->|"1-RPC getMultipleAccounts + Wallet Sign"| UI
 ```
 
 ---
 
-## 2. Zero-CPI Integration with Live `EwanSpark/pmAMM`
+## 2. Zero-CPI On-Chain Integrations
 
-Instead of pulling in fragile cross-program crate dependencies or CPI version mismatches, **Stance** directly verifies and parses `EwanSpark/pmAMM` accounts on-chain (using exact layouts verified verbatim in `research/pm_amm_reference/`).
+Instead of pulling in fragile cross-program crate dependencies or Anchor version mismatches, **Stance** directly verifies program ownership, 8-byte Anchor discriminators, and raw Borsh byte layouts for both `EwanSpark/pmAMM` and Pyth `PriceUpdateV2` using zero-dependency checked slice decoders (`programs/stance/src/pm_amm_reader.rs` and `programs/stance/src/pyth_reader.rs`).
 
-### 2.1 `pm_amm::Market` Exact Binary Layout
-- **Required Owner:** `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`
-- **Required 8-byte Anchor Discriminator:** `sha256("account:Market")[..8]`
+### 2.1 `EwanSpark/pmAMM` `Market` Exact Binary Layout
+- **Pinned Owner:** `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`
+- **Pinned 8-byte Anchor Discriminator (`sha256("account:Market")[..8]`):** `[219, 190, 213, 55, 0, 227, 198, 154]`
+- **Strict Bool Guard:** `resolved`, `winning_outcome`, and `outcome_set` reject any byte outside `{0, 1}`.
 
 | Byte Offset | Size | Field | Type | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| `0..8` | 8 | `discriminator` | `[u8; 8]` | Verified against `sha256("account:Market")[..8]` |
+| `0..8` | 8 | `discriminator` | `[u8; 8]` | Verified against `PM_AMM_MARKET_DISC` |
 | `8..40` | 32 | `authority` | `Pubkey` | Market resolver authority |
 | `40..72` | 32 | `yes_mint` | `Pubkey` | YES SPL Mint (`TOKEN_DECIMALS = 6`) |
 | `72..104` | 32 | `no_mint` | `Pubkey` | NO SPL Mint (`TOKEN_DECIMALS = 6`) |
 | `104..136` | 32 | `collateral_mint` | `Pubkey` | Collateral SPL Mint |
-| `136..144` | 8 | `resolution_time` | `i64` | Unix timestamp (LE) — must satisfy `gicot_ts < resolution_time` |
+| `136..144` | 8 | `resolution_time` | `i64` | Unix timestamp (LE) — must satisfy `gicot_ts < resolution_time < settlement_ts` |
 | `144` | 1 | `resolved` | `bool` | `1` when resolved |
 | `145` | 1 | `winning_outcome` | `bool` | `1 = YES wins`, `0 = NO wins` |
 | `146` | 1 | `outcome_set` | `bool` | Must be `1` alongside `resolved == 1` to activate |
 | `147..155` | 8 | `market_id` | `u64` | Unique pm-AMM market nonce |
-| `155..` | var | `title` + `bump` | `String`, `u8` | Borsh string + 1-byte PDA bump |
+| `155..` | var | `title` + `bump` | `String`, `u8` | Bounds-checked Borsh length + 1-byte PDA bump |
 
-### 2.2 `pm_amm::Pool` Exact Binary Layout & Gaussian Probability
-- **Required Owner:** `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`
-- **Required 8-byte Anchor Discriminator:** `sha256("account:Pool")[..8]`
-- **Constants (`constants.rs`):** `SCALE = 10^12`, `TOKEN_DECIMALS = 6`
+### 2.2 `EwanSpark/pmAMM` `Pool` Layout & Gaussian Implied Probability
+- **Pinned Owner:** `EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`
+- **Pinned 8-byte Anchor Discriminator (`sha256("account:Pool")[..8]`):** `[241, 154, 109, 4, 17, 177, 109, 188]`
+- **Binding Check:** On-chain `initialize_market` verifies `pool.market == pm_amm_market.key()` and `pool.total_collateral > 0`.
+- **Exact Raw-Liquidity Scaling (`engine/pmamm/pmamm.go`):** `EwanSpark/pmAMM` initializes `liquidity_param` by scaling raw 6-decimal collateral (`u64`) by `SCALE = 10^12`, yielding `10^18` units per `1.0` human USDC (`SCALE * 10^6`).
+- **Implied YES Probability:**
+  - Static pool: $L_{\text{eff}} = L$ (`liquidity_param / 10^18`)
+  - Dynamic pool: $L_{\text{eff}}(t) = L_0 \sqrt{\frac{T - t}{T - t_0}}$
+  - Implied probability: $p(t) = \Phi\!\left(\frac{y - x}{L_{\text{eff}}(t)}\right)$, where $x, y$ are human-unit `yes_reserve` and `no_reserve` SPL balances and $\Phi$ is the standard normal CDF.
 
-| Byte Offset | Size | Field | Type |
-| :--- | :--- | :--- | :--- |
-| `0..8` | 8 | `discriminator` | `[u8; 8]` |
-| `8..40` | 32 | `market` | `Pubkey` |
-| `40..72` | 32 | `yes_reserve` | `Pubkey` |
-| `72..104` | 32 | `no_reserve` | `Pubkey` |
-| `104..136` | 32 | `collateral_reserve` | `Pubkey` |
-| `136..168` | 32 | `lp_mint` | `Pubkey` |
-| `168..184` | 16 | `liquidity_param` | `u128` |
-| `184..200` | 16 | `initial_liquidity` | `u128` |
-| `200..208` | 8 | `creation_time` | `i64` |
-| `208..216` | 8 | `maturity_time` | `i64` |
-| `216` | 1 | `is_dynamic` | `bool` |
-| `217..225` | 8 | `total_collateral` | `u64` |
-| `225..227` | 2 | `fee_bps` | `u16` |
-| `227` | 1 | `bump` | `u8` |
-
-**Exact Implied Probability (from `invariant.rs`):**
-- Let $x$ = scaled `yes_reserve` balance, $y$ = scaled `no_reserve` balance.
-- Effective liquidity:
-  - Static: $L_{\text{eff}} = L$ (`liquidity_param`)
-  - Dynamic: $L_{\text{eff}}(t) = L_0 \sqrt{\frac{T - t}{T - t_0}}$
-- Implied YES probability:
-  $$p(t) = \Phi\!\left(\frac{y - x}{L_{\text{eff}}(t)}\right)$$
-  where $\Phi$ is the standard normal CDF (`invariant.rs:76-83`).
+### 2.3 Pyth Receiver `PriceUpdateV2` Zero-CPI Verification (`pyth_reader.rs`)
+- **Pinned Owner:** `rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`
+- **Pinned 8-byte Anchor Discriminator (`sha256("account:PriceUpdateV2")[..8]`):** `[34, 241, 35, 99, 157, 126, 244, 205]`
+- **Minimum Full Length:** `133` bytes (`write_authority` at `8..40`, `VerificationLevel::Full == 1` at `40`, `feed_id` at `41..73`, `price: i64` at `73..81`, `conf: u64` at `81..89`, `exponent: i32` at `89..93`, `publish_time: i64` at `93..101`, `posted_slot: u64` at `125..133`).
+- **On-Chain Safety Gates:**
+  1. `VerificationLevel::Full` (`byte[40] == 1`) — rejects partial Wormhole guardian attestations.
+  2. Exact `feed_id == market.pyth_feed_id` (32-byte Hermes ID pinned at `initialize_market`).
+  3. Strictly positive price and supported exponent `-18 <= expo <= 0`, normalized via checked `u128` to micro-USDC (`10^-6`).
+  4. Exact cross-multiplied confidence cap: `conf * 10_000 <= price * 200` (`<= 2.00%` uncertainty).
+  5. Strict freshness & settlement window binding: `publish_time <= now + 30s`, `now - publish_time <= 120s`, and `settlement_ts <= publish_time <= settlement_ts + expiry_grace_sec` (eliminates pre-settlement replay and post-expiry cherry-picking).
 
 ---
 
-## 3. On-Chain Vault Design (`programs/stance/`, Anchor `0.31.1`)
+## 3. On-Chain Vault Design (`programs/stance/`, Anchor `0.31.1`, `1,266 LOC`)
 
-### 3.1 Finite State Machine (`MarketPhase`)
+Hardened modular layout across 6 files (`lib.rs`, `state.rs`, `math.rs`, `pm_amm_reader.rs`, `pyth_reader.rs`, `errors.rs`) + unit/fuzz `tests.rs` with `[profile.release] overflow-checks = true`, `0` `unsafe`, `0` `.unwrap()`/`.expect()`, `0` floating-point ops, and `0` own Clippy warnings.
+
+### 3.1 Monotonic Finite State Machine (`MarketPhase`)
 
 ```mermaid
 stateDiagram-v2
     [*] --> Open: initialize_market
-    Open --> GicotLocked: clock >= gicot_ts (auto-enforced)
-    GicotLocked --> ActivatedYes: sync_resolution (pm_amm.resolved && winning_outcome==true)
-    GicotLocked --> ActivatedNo: sync_resolution (pm_amm.resolved && winning_outcome==false)
-    ActivatedYes --> Settled: settle_market (post-event spot price finalized)
-    ActivatedNo --> Settled: settle_market (post-event spot price finalized)
-    Settled --> [*]: claim_payout (all users withdraw exact conserved USDC)
+    Open --> ActivatedYes: sync_resolution (now >= gicot_ts && now < unlock_ts && pm_amm YES)
+    Open --> ActivatedNo: sync_resolution (now >= gicot_ts && now < unlock_ts && pm_amm NO)
+    ActivatedYes --> Settled: settle_market (permissionless Pyth v2 within settlement window)
+    ActivatedNo --> Settled: settle_market (permissionless Pyth v2 within settlement window)
+    Open --> ExpiredRefund: expire_market (permissionless once now >= settlement_ts + expiry_grace_sec)
+    ActivatedYes --> ExpiredRefund: expire_market (permissionless once now >= settlement_ts + expiry_grace_sec)
+    ActivatedNo --> ExpiredRefund: expire_market (permissionless once now >= settlement_ts + expiry_grace_sec)
+    Settled --> [*]: claim_payout (conserved PnL or 100% dead-branch refund + close PDA)
+    ExpiredRefund --> [*]: claim_payout (100% principal refund + close PDA)
 ```
+
+> **Partitioned Window Guarantee:** `sync_resolution` and `settle_market` require `now < settlement_ts + expiry_grace_sec`, while `expire_market` requires `now >= settlement_ts + expiry_grace_sec` — eliminating race ambiguity at the expiry boundary.
 
 ### 3.2 PDA Account Layouts
 
-#### `StanceMarket` (PDA seeds: `[b"stance_market", pm_amm_market.key().as_ref()]`)
-- `authority: Pubkey`
-- `pm_amm_market: Pubkey` — verified live `EwanSpark/pmAMM` `Market` account
-- `pm_amm_pool: Pubkey` — verified `EwanSpark/pmAMM` `Pool` account
-- `collateral_mint: Pubkey` — USDC mint (6 decimals)
-- `vault: Pubkey` — PDA-owned SPL token account (`[b"stance_vault", stance_market.key().as_ref()]`)
-- `gicot_ts: i64` — hard cutoff timestamp (`gicot_ts < pm_amm_market.resolution_time`)
-- `settlement_ts: i64` — post-event settlement timestamp (`settlement_ts > pm_amm_market.resolution_time`)
-- `spot_anchor_e6: u64` — reference SOL spot price at market lock (`1e6` micro-USD)
-- `yes_strikes_e6: [u64; 3]` — 3 pre-computed Offense (`YES`) strikes: `[Safe, Fair, Aggressive]`
-- `no_strikes_e6: [u64; 3]` — 3 pre-computed Defense (`NO`) strikes: `[Safe, Fair, Aggressive]`
-- `phase: MarketPhase` — `Open | GicotLocked | ActivatedYes | ActivatedNo | Settled`
-- `settlement_price_e6: u64` — post-event final spot price (`1e6`)
-- **Per-Branch Matched Pool Totals (micro-USDC `u64`):**
-  - `yes_long_pool: [u64; 3]` — Offense (`IF YES → Long`) committed per tier
-  - `yes_short_pool: [u64; 3]` — Counterparty (`IF YES → Short`) committed per tier
-  - `no_short_pool: [u64; 3]` — Defense (`IF NO → Crash-Shield Short`) committed per tier
-  - `no_long_pool: [u64; 3]` — Counterparty (`IF NO → Long`) committed per tier
-- `total_vault_deposited: u64` — running exact sum of deposited micro-USDC
-- `total_vault_claimed: u64` — running exact sum of claimed micro-USDC
-- `bump: u8`
+#### `StanceMarket` (`516` bytes on-chain; 3-seed PDA: `[b"stance_market", pm_amm_market.key().as_ref(), authority.key().as_ref()]`)
+Including `authority` in the PDA prevents third-party canonical PDA squatting on any popular `pm-AMM` market.
+- `authority: Pubkey`, `pm_amm_market: Pubkey`, `pm_amm_pool: Pubkey`, `collateral_mint: Pubkey`, `vault: Pubkey` (`[b"stance_vault", market.key().as_ref()]`)
+- `pyth_feed_id: [u8; 32]` — pinned Pyth Hermes feed ID (e.g., SOL/USD or BTC/USD)
+- `gicot_ts: i64`, `resolution_ts: i64`, `settlement_ts: i64`, `expiry_grace_sec: i64` (`[300s, 30d]`)
+- `spot_anchor_e6: u64`, `yes_strikes_e6: [u64; 3]`, `no_strikes_e6: [u64; 3]`
+- `phase: MarketPhase` (`Open | ActivatedYes | ActivatedNo | Settled | ExpiredRefund`), `winning_yes: bool`
+- `settlement_price_e6: u64`, `settlement_publish_ts: i64`
+- **Per-Tier Raw Collateral & O(1) Risk-Equivalent Pools (`[u64; 3]` each):**
+  - `yes_long_pool`, `yes_short_pool`, `no_short_pool`, `no_long_pool`
+  - `yes_long_risk`, `yes_short_risk`, `no_short_risk`, `no_long_risk` (5×-normalized active risk; makes vault payouts strictly immune to direct SPL token donations!)
+- `total_vault_deposited: u64`, `total_vault_claimed: u64`, `bump: u8`, `vault_bump: u8`
 
-#### `StancePosition` (PDA seeds: `[b"stance_pos", stance_market.key().as_ref(), owner.key().as_ref(), &position_id.to_le_bytes()]`)
-Supports **both** **single-deposit dual-branch reuse** within a ticket **and** **unlimited multi-ticket / multi-vault bankroll allocation** (e.g., splitting USDC across multiple strike tiers inside the same event *and* across multiple independent `EwanSpark/pmAMM` event vaults — each event vault remains strictly isolated so cross-event correlation can never create insolvency):
-- `market: Pubkey`
-- `owner: Pubkey`
-- `position_id: u64` — caller-chosen ticket nonce (`0, 1, 2...`) allowing multiple concurrent tickets per wallet per market
-- `deposit_u64: u64` — **single locked USDC deposit** for this ticket (micro-USDC `10^6`)
-- `yes_armed: bool` — whether the `YES` branch is armed
-- `yes_is_long: bool` — `true` = Offense Long, `false` = Counterparty Short
-- `yes_tier: u8` — `0 = Safe`, `1 = Fair`, `2 = Aggressive`
-- `yes_leverage_bps: u16` — `10_000` (1×) to `50_000` (5×)
-- `no_armed: bool` — whether the `NO` branch is armed (reuses the SAME `deposit_u64`!)
-- `no_is_short: bool` — `true` = Defense Crash-Shield Short, `false` = Counterparty Long
-- `no_tier: u8` — `0 = Safe`, `1 = Fair`, `2 = Aggressive`
-- `no_leverage_bps: u16` — `10_000` (1×) to `50_000` (5×)
-- `claimed: bool`
-- `bump: u8`
+#### `StancePosition` (PDA: `[b"stance_pos", market.key().as_ref(), owner.key().as_ref(), &position_id.to_le_bytes()]`)
+Supports both **single-deposit dual-branch reuse** (`YES + NO` backed by one `deposit_u64` inside one mutually exclusive event) and **multi-ticket / multi-vault bankroll partitioning** across isolated SPL vaults:
+- `market`, `owner`, `position_id: u64`, `deposit_u64: u64`
+- `yes_armed`, `yes_is_long`, `yes_tier: u8`, `yes_leverage_bps: u16` (`10_000..=50_000`, i.e. `1×..=5×`)
+- `no_armed`, `no_is_short`, `no_tier: u8`, `no_leverage_bps: u16`
+- `claimed: bool`, `bump: u8` (account closed via `close = owner` on `disarm_stance` and `claim_payout`, returning SOL rent lamports and preventing double-claim replay).
 
-> **Multi-Vault Solvency Rule:** Within a single `StanceMarket` vault, a ticket's `deposit_u64` may safely back **both** `YES` and `NO` because the binary outcome is mutually exclusive. Across *different* event vaults (e.g., SOL ETF vs. FOMC Rate Cut), capital is strictly partitioned into separate vault SPL token accounts — never double-pledged across correlated events.
+### 3.3 Exact Clamped `u128` Conservation Math (`math.rs`)
+All on-chain arithmetic uses checked `u128` integers in micro-USDC (`10^6`) — **zero floating-point ops**:
+1. **Risk-Equivalent Decomposition (`active_risk_stake`):**
+   - For deposit $d$ and leverage $\ell_{\text{bps}} \in [10\,000, 50\,000]$ (capped at `MAX_LEV_BPS = 50_000` = `5×`):
+     $$r = \left\lfloor \frac{d \cdot \ell_{\text{bps}}}{50\,000} \right\rfloor, \qquad b = d - r$$
+   - The unlevered safety buffer $b$ never enters counterparty risk and is always returned 100%.
+2. **Pro-Rata Matching with Directional Rounding (Zero Bad Debt):**
+   - On winning branch tier $k$ with long risk pool $L_k$ and short risk pool $S_k$, matched pool is $M_k = \min(L_k, S_k)$.
+   - Normalized clamped move ratio at settlement price $S_T$ vs strike $F$:
+     $$\tau_{e6} = \min\!\left(10^6,\; \left\lfloor \frac{|S_T - F| \cdot 5 \cdot 10^6}{F} \right\rfloor\right)$$
+   - **Winners** round strictly down (`mul_div_floor`):
+     $$m = \left\lfloor \frac{r \cdot M_k}{\text{side}_k} \right\rfloor, \qquad \text{gain} = \left\lfloor \frac{m \cdot \tau_{e6}}{10^6} \right\rfloor, \qquad \text{payout} = b + (r - m) + m + \text{gain}$$
+   - **Losers** round debits strictly up (`mul_div_ceil`):
+     $$m = \min\!\left(r,\; \left\lceil \frac{r \cdot M_k}{\text{side}_k} \right\rceil\right), \qquad \text{loss} = \min\!\left(m,\; \left\lceil \frac{m \cdot \tau_{e6}}{10^6} \right\rceil\right), \qquad \text{payout} = b + (r - m) + (m - \text{loss})$$
+   - **Theorem:** $\sum_{i \in \text{Winners}} \text{payout}_i + \sum_{j \in \text{Losers}} \text{payout}_j \le \sum d_i$ unconditionally (`$0.000000` bad debt), reinforced by an explicit runtime check `total_vault_claimed <= total_vault_deposited`.
+3. **100% Dead-Branch & Emergency Refunds:**
+   - Unactivated branch (`!armed_on_winning_branch`) or `MarketPhase::ExpiredRefund` returns `payout = deposit_u64` (100% intact).
 
-### 3.3 Exact Clamped Integer PnL & Zero-Bad-Debt Conservation Math
-All on-chain arithmetic uses **checked `u128` intermediate math** with `micro-USDC (10^6)` integers — **zero floating point on-chain**.
-
-Suppose `pm-AMM` resolves `YES` (`ActivatedYes`) and settles at final price $S_T$ (`settlement_price_e6`), for a given strike tier $k \in \{0, 1, 2\}$ with conditional entry strike $F = \text{yes\_strikes\_e6}[k]$:
-1. **Unmatched Excess Refund:**
-   - Let $L_k = \text{yes\_long\_pool}[k]$ and $S_k = \text{yes\_short\_pool}[k]$.
-   - Matched pool size on each side: $M_k = \min(L_k, S_k)$.
-   - Every participant's active matched collateral is strictly proportional:
-     $$d_{\text{matched}} = \left\lfloor \frac{d \cdot M_k}{\text{side\_pool}_k} \right\rfloor, \qquad d_{\text{unmatched}} = d - d_{\text{matched}}$$
-   - Unmatched collateral $d_{\text{unmatched}}$ earns **0 PnL** and refunds **100% intact**.
-2. **Clamped Leveraged Transfer Ratio $\tau \in [-1, +1]$ (scaled by `10^6`):**
-   - Raw price move from strike: $\Delta = \frac{S_T - F}{F}$
-   - Leverage multiplier: $\ell = \text{leverage\_bps} / 10\,000$ (uniform per tier or weighted pro-rata within pool)
-   - To guarantee **100% vault solvency** (zero bad debt, zero socialized loss), pool-level transfer fraction is clamped strictly to $[-1, +1]$:
-     $$\text{pnl\_transfer} = \text{clamp}\!\left(\left\lfloor \frac{d_{\text{matched}} \cdot \ell \cdot (S_T - F)}{F} \right\rfloor,\; -d_{\text{matched}},\; +d_{\text{matched}}\right)$$
-   - Every winning micro-USDC paid to the winning side comes **1-for-1** from the losing side's locked $M_k$, with integer division dust strictly remaining conservative (floor on payouts):
-     $$\sum_{i \in \text{Long}} \text{payout}_i + \sum_{j \in \text{Short}} \text{payout}_j \le L_k + S_k$$
-3. **Dead Branch Refund:**
-   - If `pm-AMM` resolves `YES` and a user only armed `Defense (NO)` (`yes_armed == false`), their active branch did not trigger ⇒ `payout = deposit_u64` (**exact 100% automatic refund**).
-   - If a user armed **Dual Stance** (`yes_armed == true` AND `no_armed == true`), `yes` settles per step 1–2 and `no` vanishes cleanly with zero double-spend because both drew from the single `deposit_u64`.
-
-### 3.4 Anchor Instruction Set (7 Minimal Instructions, Target ~480–540 LOC)
-1. `initialize_market` — Validates `pm_amm_market` + `pm_amm_pool`, sets `gicot_ts`, `settlement_ts`, initial 3-tier strikes, creates PDA vault.
-2. `update_strikes` — Authority/keeper updates 3-tier no-arbitrage strikes while `phase == Open` and `clock < gicot_ts` (blocked after GICOT).
-3. `arm_stance` — User deposits `deposit_u64` USDC once into vault PDA and creates ticket `position_id` arming Offense (`YES`), Defense (`NO`), or Dual Stance (`YES + NO`) at chosen tier (`0..2`). Supports multiple independent tickets per wallet per event and across multiple isolated event vaults. Strictly rejected if `clock >= gicot_ts`.
-4. `disarm_stance` — User cancels a specific `position_id` ticket and withdraws 100% of its `deposit_u64` cleanly while `clock < gicot_ts` (atomic reversibility before cutoff).
-5. `sync_resolution` — Permissionless crank! Reads live `pm_amm_market` account bytes (`resolved == 1 && outcome_set == 1`), transitions `StanceMarket` atomically to `ActivatedYes` or `ActivatedNo`.
-6. `settle_market` — Records post-event `settlement_price_e6` (from Pyth / Devnet oracle feed once `clock >= settlement_ts`) and transitions to `Settled`.
-7. `claim_payout` — Transfers exact computed `payout_u64` (active PnL or 100% dead-branch refund) from vault PDA to user's USDC ATA and marks `claimed = true`.
+### 3.4 Anchor Instruction Set (8 Hardened Instructions)
+1. `initialize_market` — Zero-CPI validates `pm_amm_market` + `pm_amm_pool`, pins `pyth_feed_id`, `gicot_ts < resolution_ts < settlement_ts`, and `expiry_grace_sec ∈ [300s, 30d]`, creates 3-seed `StanceMarket` + SPL `vault`.
+2. `update_strikes` — Authority refreshes 3-tier strikes **only** while `Open`, `clock < gicot_ts`, and **`total_vault_deposited == 0`** (blocks moving strikes after any depositor enters).
+3. `arm_stance` — User deposits `deposit_u64` (checked via post-CPI `vault.reload()` exact balance delta), enforces `expected_yes_strike_e6` / `expected_no_strike_e6` (`StrikeSlippageMismatch` blocks same-slot front-running), and opens `StancePosition`. Blocked once `clock >= gicot_ts`.
+4. `disarm_stance` — Pre-GICOT atomic cancellation: CEI rollback of pools, 100% USDC refund, and `close = owner` rent reclaim.
+5. `sync_resolution` — Permissionless crank (`now ∈ [gicot_ts, unlock_ts)`) reading live `EwanSpark/pmAMM` bytes (`resolved && outcome_set`) → `ActivatedYes` or `ActivatedNo`.
+6. `settle_market` — Permissionless Pyth `PriceUpdateV2` settlement (`now ∈ [settlement_ts, unlock_ts)`) → `Settled`. Zero admin price override key.
+7. `expire_market` — Permissionless liveness escape hatch (`now >= settlement_ts + expiry_grace_sec`) → `ExpiredRefund`, unlocking 100% principal refunds if upstream `pm-AMM` stalls (built after observing 224/266 historical Devnet `pm-AMM` markets unresolved past expiry).
+8. `claim_payout` — Transfers exact conserved payout / dead-branch refund / expiry refund and closes `StancePosition` (`close = owner`).
 
 ---
 
-## 4. Go Pricing, Keeper & Invariant Engine (`engine/`)
+## 4. Go Pricing, Devnet Poller & Hardened REST API (`engine/`)
 
-### 4.1 Core Packages
-- `engine/pmamm/` — Fetches raw account bytes from Solana Devnet RPC (`getAccountInfo`), verifies 8-byte discriminators, decodes `Market` & `Pool`, reads `yes_reserve` & `no_reserve` SPL balances, and computes exact Gaussian implied probability $p(t) = \Phi((y-x)/L_{\text{eff}}(t))$ matching `EwanSpark/pmAMM`'s `invariant.rs`.
-- `engine/pricing/` — Computes the **3-tier No-Arbitrage Conditional Forward Strikes**:
-  - Given spot $S_0$, live $p = p(t) \in (0.05, 0.95)$, and event volatility move scale $\delta_k$ for tier $k \in \{\text{Safe}, \text{Fair}, \text{Aggressive}\}$:
-    $$F_{\text{YES}, k} = S_0 \cdot \bigl(1 + (1 - p)\cdot \delta_k\bigr), \qquad F_{\text{NO}, k} = S_0 \cdot \bigl(1 - p\cdot \delta_k\bigr)$$
-  - **Exact No-Arbitrage Identity Proof:**
-    $$p \cdot F_{\text{YES}, k} + (1 - p) \cdot F_{\text{NO}, k} = S_0 \Bigl[p + p(1-p)\delta_k + (1-p) - p(1-p)\delta_k\Bigr] = S_0 \quad \forall\, p, \delta_k$$
-  - Computes **Crowd-Tilt Bonus** (live effective leverage / matching efficiency boost when taking the scarce counterparty side of an imbalanced tier).
-- `engine/invariants/` — **10,000-Run Randomized Property & Adversarial Stress Suite** (`go test -race -v ./...`):
-  1. Exact micro-USDC conservation (`sum(payouts) <= sum(deposits)` and `vault_dust <= N_positions`).
-  2. Zero negative equity / zero bad debt under ±99% post-event gap jumps.
-  3. Dual-branch single-deposit mutual-exclusion solvency under both `YES` and `NO` realizations.
-  4. Pre-news whipsaw invariance: 10,000 random pre-resolution crash paths (-12% to -75% fake rumors) produce strictly `0` drawdown on armed Stance positions while liquidating standard 5× perps.
-  5. Exact no-arbitrage forward identity $|p F_{\text{YES}} + (1-p) F_{\text{NO}} - S_0| \le 2\text{ micro-USD}$.
-- `engine/server/` — Lightweight HTTP + WebSocket API serving live Devnet `pm-AMM` odds, 3-tier strikes, Crowd-Tilt ratios, and the interactive `-12% Rumor Crash-Test` simulation stream to `app/`.
+Zero external Go dependencies (`go 1.26`), `5/5` packages passing `go test -race -count=1 ./...`, `0` `go vet`, `0` `staticcheck`, and `0` `gosec` findings:
+- **`engine/pmamm/`** — Zero-dep Solana Devnet JSON-RPC client with bounded `http.Transport`, `Market`/`Pool` Borsh decoders (strict `0|1` bool checks, exact `10^18` raw-liquidity Gaussian `p(t)`, `NaN`/`Inf` guards), Pyth `PriceUpdateV2` decoder, and Go native fuzz targets (`FuzzDecodeMarket`, `FuzzDecodePool`).
+- **`engine/pricing/`** — 3-tier No-Arbitrage Conditional Forward solver (`p·F_YES + (1-p)·F_NO = S_0` verified to `<= 1` μUSDC), Crowd-Tilt efficiency/bonus calculator, and honest isolated-margin pre-news rumor crash simulator (`liq_drop = 1/lev - mmr`).
+- **`engine/vaultsim/`** — Exact Go mirror of Rust `math.rs` + **10,000-run randomized conservation, gap-jump, and pre-news whipsaw stress suite** proving `$0.000000` bad debt.
+- **`engine/api/` & `engine/cmd/server/`** — Production-hardened REST API (`/healthz`, `/api/v1/snapshot`, `/api/v1/strikes`, `/api/v1/crash-test`) with 15s background Devnet poller, circuit breaker + `crypto/rand` jitter backoff, per-IP token-bucket rate limiter with periodic stale-IP eviction, `64 KiB` `http.MaxBytesReader`, `ReadHeaderTimeout` + `http.TimeoutHandler`, panic recovery, CORS, and graceful `SIGTERM` drain (`wg.Wait()`).
 
 ---
 
-## 5. Build & Verification Toolchain
+## 5. Single-Screen Cockpit (`app/`)
 
-- **Solana / Anchor:** Compiled and tested inside **WSL2 Ubuntu 26.04 LTS** (`rustc`, Agave/Solana CLI, `anchor-cli 0.31.1`) targeting Solana Devnet.
-- **Go Engine:** Built and race-tested natively on Windows (`go test -race ./...` + `go vet ./...`).
-- **Frontend Cockpit:** Built with `Node v24` / `Vite` / `TypeScript` (`npm run build` + `tsc --noEmit`).
+- **Stack:** React 19 + TypeScript + Vite + Tailwind CSS v4, hosted on GitHub Pages (`https://akisinauriaki-ux.github.io/stance-solana/`).
+- **Exact Math:** 100% `BigInt` micro-USDC arithmetic mirroring Rust `math.rs`, strict positive decimal input parser (`parseUsdInputToE6`), exact BigInt quick-allocation (`25%` / `50%` / `Max`).
+- **Telemetry & Wallet Execution:** 1-RPC `getMultipleAccounts` + `getSlot` (zero `getProgramAccounts` storms), `AbortController` + monotonic `syncSeqRef` race guard, `<ErrorBoundary>` crash recovery, and lazy-loaded `@solana/web3.js` v3.2.1 Devnet `arm_stance` TX builder for Phantom / Solflare.
+- **Accessibility & Density:** Colorblind-safe solid (`F_YES`) + dashed (`F_NO`) SVG curves with direct end labels, inline validation feedback, zero horizontal overflow on desktop (`1440×810`) and mobile (`390×844`).

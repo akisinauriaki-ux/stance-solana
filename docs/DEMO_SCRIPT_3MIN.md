@@ -1,6 +1,7 @@
 # Stance — 3-Minute Live S.T.A.R. Judge Demo Script
 
 > **Structure:** Grounded in Nancy Duarte's *Resonate* sparkline contrast (`idea:resonate:p4:16`) and instant concrete mechanics (`idea:adams_dormans_game_mechanics:p3:69`).  
+> **Final Recorded Master:** Founder-voiced 1080p demo `Stance_Demo_Final.mp4` (`2:56`) + verbatim subtitles `Stance_Demo_Final.vtt` showcasing the live deployed Slot `530208042` Devnet cockpit (`https://akisinauriaki-ux.github.io/stance-solana/`).  
 > **Rule:** Zero slides. Live single-screen cockpit + live Solana Devnet `EwanSpark/pmAMM` + live transaction signature + live 10,000-run Go proof.
 
 ---

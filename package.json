@@ -3,7 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "test:anchor": "mocha -r tsx --timeout 180000 tests/stance.ts"
+    "test:anchor": "mocha -r tsx --timeout 180000 tests/stance.ts",
+    "e2e:devnet": "node scripts/devnet_e2e.js"
   },
   "dependencies": {
     "@coral-xyz/anchor": "0.31.1",

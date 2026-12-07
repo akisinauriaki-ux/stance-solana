@@ -39,6 +39,7 @@ import {
   computeThreeTierStrikes,
   computeTicketPayout,
   formatBpsPct,
+  formatExactUsdInput,
   formatProbPct,
   formatSignedUsdE6,
   formatUsdE6,
@@ -658,7 +659,7 @@ export function App() {
                         type="button"
                         onClick={() => {
                           const v = (freeUsdcE6 * p.num) / 100n;
-                          setDepositInput((Number(v) / 1e6).toFixed(0));
+                          setDepositInput(formatExactUsdInput(v));
                         }}
                         className="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-slate-300 hover:border-slate-500 hover:text-white cursor-pointer"
                       >
@@ -667,18 +668,32 @@ export function App() {
                     ))}
                   </div>
                 </div>
-                <div className="mt-1 flex items-center rounded-lg border border-slate-700 bg-[#0b111b] px-3 py-2">
+                <div
+                  className={`mt-1 flex items-center rounded-lg border bg-[#0b111b] px-3 py-2 ${
+                    depositInput.trim() !== "" && !depositValid
+                      ? "border-red-500/70"
+                      : "border-slate-700"
+                  }`}
+                >
                   <span className="mr-1.5 font-mono text-sm text-slate-400">$</span>
                   <input
                     id="ticket-deposit-input"
                     type="text"
                     inputMode="decimal"
+                    aria-invalid={depositInput.trim() !== "" && !depositValid}
                     value={depositInput}
                     onChange={(e) => setDepositInput(e.target.value)}
                     className="w-full bg-transparent font-mono text-base font-bold text-white tabular-nums"
                   />
                   <span className="font-mono text-xs text-slate-400">USDC</span>
                 </div>
+                {depositInput.trim() !== "" && !depositValid && (
+                  <p role="alert" className="mt-1 text-[10px] text-red-300">
+                    {depositE6 <= 0n
+                      ? "Enter a positive USDC amount (e.g. 300 or 125.50)."
+                      : `Exceeds available Free USDC (${formatUsdE6(freeUsdcE6)}).`}
+                  </p>
+                )}
                 {stanceMode === "DUAL" && (
                   <p className="mt-1 text-[10px] text-teal-300">
                     One {formatUsdE6(depositE6 > 0n ? depositE6 : 0n)} deposit arms both mutually

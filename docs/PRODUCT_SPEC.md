@@ -1,6 +1,7 @@
 # Stance — Product Specification & Reframing (Pre-Code Locked)
 
 > **Status:** LOCKED PRE-CODE SPEC · **Date:** December 2, 2026  
+> **Implemented Build:** See [docs/ARCHITECTURE.md](ARCHITECTURE.md) and [docs/DEVNET_DEPLOYMENTS.md](DEVNET_DEPLOYMENTS.md) for the final hardened Slot `530208042` Anchor program (`1,266` LOC, Pyth `PriceUpdateV2`, `expire_market` escape hatch, live Devnet TXs).  
 > **Target Track:** Solana Foundation Perps & Prediction Markets Hackathon (\$50k Main Track + \$1k `$PREDICT Spark` pm-AMM Bounty)
 
 ---

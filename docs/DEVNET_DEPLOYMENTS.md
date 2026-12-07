@@ -45,7 +45,7 @@ Bound zero-CPI to live `EwanSpark/pmAMM` **Market #296** (`2BAxzXNgixHttb62zzuds
 
 | Step | Action | Confirmed Devnet TX |
 | :---: | :--- | :--- |
-| 1 | `pm-AMM create_market #296` (*"SOL ETF weekly inflows > $250M?"*) | [CDpyZD…R yhd2](https://explorer.solana.com/tx/CDpyZDkwfWxZMKfNpkTh5nsaHfDPFd3KPoYuuPTyVy7bzn4NR9Wj2c3fBDeTVwDrx37MzASxJTkQGhkXBDRyhd2?cluster=devnet) |
+| 1 | `pm-AMM create_market #296` (*"SOL ETF weekly inflows > $250M?"*) | [CDpyZD…Ryhd2](https://explorer.solana.com/tx/CDpyZDkwfWxZMKfNpkTh5nsaHfDPFd3KPoYuuPTyVy7bzn4NR9Wj2c3fBDeTVwDrx37MzASxJTkQGhkXBDRyhd2?cluster=devnet) |
 | 2 | `pm-AMM initialize_pool #296` (`50 dUSDC`, dynamic, `P(YES)=60%`) | [31rMU2…Q6Rocr](https://explorer.solana.com/tx/31rMU2C7z5SM62nWEJY7aSJnLciDojwSDvAADL31R4VdRZbeePzWbGy8obxikkL762Bt679Z4VJ3kgosNBQ6Rocr?cluster=devnet) |
 | 3 | `Stance initialize_market A` (Pyth SOL/USD feed, 3-tier strikes) | [pdbht8…eTUpJ](https://explorer.solana.com/tx/pdbht8WGKM3RfUMthp3ixCLtrvzUU6z52LXfkQQdmDi9as6bDYBESjPympUcmQzaUCWpcu1QBtc82TDaEpeTUpJ?cluster=devnet) |
 | 4 | **Adversarial Guard:** `arm_stance` with stale strike (`+1 μUSDC`) | Rejected on-chain: `StrikeSlippageMismatch` ✓ |

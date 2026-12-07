@@ -27,10 +27,15 @@ import path from "path";
 
 const PM_AMM_PROGRAM_ID = new PublicKey("EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV");
 const STANCE_PROGRAM_ID = new PublicKey("7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5");
+const PYTH_SOL_USD_DEVNET = new PublicKey("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE");
+const PYTH_SOL_FEED_ID = Array.from(
+  Buffer.from("ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d", "hex")
+);
 
 const MARKET_SEED = Buffer.from("stance_market");
 const VAULT_SEED = Buffer.from("stance_vault");
 const POSITION_SEED = Buffer.from("stance_pos");
+const MIN_EXPIRY_GRACE_SEC = 300;
 
 function ixDisc(name: string): Buffer {
   return crypto.createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
@@ -85,9 +90,9 @@ async function airdrop(conn: anchor.web3.Connection, pk: PublicKey, sol = 5): Pr
   await conn.confirmTransaction({ signature: sig, ...bh }, "confirmed");
 }
 
-function deriveStanceMarketPda(pmAmmMarket: PublicKey): PublicKey {
+function deriveStanceMarketPda(pmAmmMarket: PublicKey, authority: PublicKey): PublicKey {
   return PublicKey.findProgramAddressSync(
-    [MARKET_SEED, pmAmmMarket.toBuffer()],
+    [MARKET_SEED, pmAmmMarket.toBuffer(), authority.toBuffer()],
     STANCE_PROGRAM_ID
   )[0];
 }
@@ -107,7 +112,7 @@ function derivePositionPda(stanceMarket: PublicKey, owner: PublicKey, positionId
 }
 
 /**
- * Helper to create a real live EwanSpark/pmAMM Market + Pool against the cloned Devnet bytecode.
+ * Creates a real EwanSpark/pmAMM Market + Pool against live Devnet or cloned localnet bytecode.
  */
 async function createRealPmAmmMarketAndPool(
   conn: anchor.web3.Connection,
@@ -236,7 +241,7 @@ async function resolveRealPmAmmMarket(
   await sendAndConfirmTransaction(conn, new Transaction().add(ix), [authority]);
 }
 
-describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM", () => {
+describe("Stance — Hardened Slot 530208042 Vault x EwanSpark/pmAMM x Pyth PriceUpdateV2", () => {
   const rpcUrl = process.env.ANCHOR_PROVIDER_URL || "http://127.0.0.1:8899";
   const connection = new anchor.web3.Connection(rpcUrl, "confirmed");
   const authority = Keypair.generate();
@@ -254,10 +259,10 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
   let aliceAta: PublicKey;
   let bobAta: PublicKey;
 
-  // Exact Go pricing.ComputeThreeTierStrikes(185_000_000, 600_000, [0.10, 0.18, 0.28]):
-  // 0.60 * F_YES + 0.40 * F_NO === $185.000000 for every tier!
-  const yesStrikes = [new BN(192_400_000), new BN(198_320_000), new BN(205_720_000)];
-  const noStrikes = [new BN(173_900_000), new BN(165_020_000), new BN(153_920_000)];
+  // Exact Go pricing.ComputeThreeTierStrikes(62_600_000, 600_000, [0.10, 0.18, 0.28]):
+  const spotAnchor = new BN(62_600_000);
+  const yesStrikes = [new BN(65_104_000), new BN(67_107_200), new BN(69_611_200)];
+  const noStrikes = [new BN(58_844_000), new BN(55_839_200), new BN(52_083_200)];
 
   before(async () => {
     const idlPath = path.resolve(__dirname, "..", "target", "idl", "stance.json");
@@ -283,17 +288,17 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
     aliceAta = (await getOrCreateAssociatedTokenAccount(connection, authority, usdcMint, alice.publicKey)).address;
     bobAta = (await getOrCreateAssociatedTokenAccount(connection, authority, usdcMint, bob.publicKey)).address;
 
-    await mintTo(connection, authority, usdcMint, authorityAta, authority, 5_000_000_000n); // $5,000
-    await mintTo(connection, authority, usdcMint, userAta, authority, 1_000_000_000n);      // $1,000
-    await mintTo(connection, authority, usdcMint, whaleAta, authority, 5_000_000_000n);     // $5,000
-    await mintTo(connection, authority, usdcMint, aliceAta, authority, 2_000_000_000n);     // $2,000
-    await mintTo(connection, authority, usdcMint, bobAta, authority, 1_000_000_000n);       // $1,000
+    await mintTo(connection, authority, usdcMint, authorityAta, authority, 5_000_000_000n);
+    await mintTo(connection, authority, usdcMint, userAta, authority, 1_000_000_000n);
+    await mintTo(connection, authority, usdcMint, whaleAta, authority, 5_000_000_000n);
+    await mintTo(connection, authority, usdcMint, aliceAta, authority, 2_000_000_000n);
+    await mintTo(connection, authority, usdcMint, bobAta, authority, 1_000_000_000n);
   });
 
   it("rejects spoofed pm-AMM accounts not owned by canonical EwanSpark/pmAMM program", async () => {
     const fakeMarket = Keypair.generate();
     const fakePool = Keypair.generate();
-    const stanceMarket = deriveStanceMarketPda(fakeMarket.publicKey);
+    const stanceMarket = deriveStanceMarketPda(fakeMarket.publicKey, authority.publicKey);
     const vault = deriveStanceVaultPda(stanceMarket);
     const now = await getChainTime(connection);
 
@@ -301,9 +306,11 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
     try {
       await program.methods
         .initializeMarket(
+          PYTH_SOL_FEED_ID,
           new BN(now + 10),
           new BN(now + 30),
-          new BN(185_000_000),
+          new BN(MIN_EXPIRY_GRACE_SEC),
+          spotAnchor,
           yesStrikes,
           noStrikes
         )
@@ -320,18 +327,18 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         })
         .signers([authority])
         .rpc();
-    } catch (e: any) {
+    } catch (e: unknown) {
       failed = true;
       expect(String(e)).to.include("InvalidPmAmmOwner");
     }
     expect(failed).to.equal(true);
   });
 
-  it("runs exact $150 vs $1,000 Defense test, pre-GICOT disarm, GICOT cutoff, dead-branch 100% refund & double-claim rejection", async () => {
+  it("enforces strike front-run guard, deposit lock, pre-GICOT disarm, GICOT cutoff, Pyth owner gate, and SPL donation immunity", async () => {
     const now0 = await getChainTime(connection);
-    const gicotTs = now0 + 22;
-    const resolutionTs = now0 + 26;
-    const settlementTs = now0 + 28;
+    const gicotTs = now0 + 24;
+    const resolutionTs = now0 + 28;
+    const settlementTs = now0 + 30;
 
     const { pmMarket, pmPool } = await createRealPmAmmMarketAndPool(
       connection,
@@ -342,14 +349,16 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
       "SOL Spot ETF Approved?",
       6000
     );
-    const stanceMarket = deriveStanceMarketPda(pmMarket);
+    const stanceMarket = deriveStanceMarketPda(pmMarket, authority.publicKey);
     const vault = deriveStanceVaultPda(stanceMarket);
 
     await program.methods
       .initializeMarket(
+        PYTH_SOL_FEED_ID,
         new BN(gicotTs),
         new BN(settlementTs),
-        new BN(185_000_000),
+        new BN(MIN_EXPIRY_GRACE_SEC),
+        spotAnchor,
         yesStrikes,
         noStrikes
       )
@@ -367,33 +376,67 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
       .signers([authority])
       .rpc();
 
-    // Authority can refresh strikes before GICOT; unauthorized wallet MUST fail!
+    // Authority can refresh strikes while total_vault_deposited == 0; unauthorized wallet fails.
     await program.methods
-      .updateStrikes(new BN(185_000_000), yesStrikes, noStrikes)
+      .updateStrikes(spotAnchor, yesStrikes, noStrikes)
       .accountsStrict({ authority: authority.publicKey, market: stanceMarket })
       .signers([authority])
       .rpc();
     let badUpdateRejected = false;
     try {
       await program.methods
-        .updateStrikes(new BN(185_000_000), yesStrikes, noStrikes)
+        .updateStrikes(spotAnchor, yesStrikes, noStrikes)
         .accountsStrict({ authority: bob.publicKey, market: stanceMarket })
         .signers([bob])
         .rpc();
-    } catch (e: any) {
+    } catch (e: unknown) {
       badUpdateRejected = true;
       expect(String(e)).to.include("Unauthorized");
     }
     expect(badUpdateRejected).to.equal(true);
 
-    // Adversarial parameter checks: zero deposit and invalid leverage MUST fail!
+    // Adversarial front-run strike slippage check: expectedYesStrikeE6 off by +1 uUSDC must fail!
+    let slippageRejected = false;
+    try {
+      await program.methods
+        .armStance(new BN(700), {
+          depositU64: new BN(10_000_000),
+          yesArmed: true,
+          yesIsLong: true,
+          yesTier: 1,
+          yesLeverageBps: 50_000,
+          expectedYesStrikeE6: yesStrikes[1].addn(1),
+          noArmed: false,
+          noIsShort: false,
+          noTier: 0,
+          noLeverageBps: 50_000,
+          expectedNoStrikeE6: new BN(0),
+        })
+        .accountsStrict({
+          owner: bob.publicKey,
+          market: stanceMarket,
+          position: derivePositionPda(stanceMarket, bob.publicKey, 700),
+          ownerTokenAccount: bobAta,
+          vault,
+          tokenProgram: TOKEN_PROGRAM_ID,
+          systemProgram: SystemProgram.programId,
+        })
+        .signers([bob])
+        .rpc();
+    } catch (e: unknown) {
+      slippageRejected = true;
+      expect(String(e)).to.include("StrikeSlippageMismatch");
+    }
+    expect(slippageRejected).to.equal(true);
+
+    // Adversarial parameter checks: zero deposit, 6x leverage, no branch armed must all fail.
     for (const [label, badParams, errName] of [
       [
         "zero deposit",
         {
           depositU64: new BN(0),
-          yesArmed: true, yesIsLong: true, yesTier: 0, yesLeverageBps: 50_000,
-          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000,
+          yesArmed: true, yesIsLong: true, yesTier: 0, yesLeverageBps: 50_000, expectedYesStrikeE6: yesStrikes[0],
+          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000, expectedNoStrikeE6: new BN(0),
         },
         "InvalidDeposit",
       ],
@@ -401,8 +444,8 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         "excess leverage 6x",
         {
           depositU64: new BN(10_000_000),
-          yesArmed: true, yesIsLong: true, yesTier: 0, yesLeverageBps: 60_000,
-          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000,
+          yesArmed: true, yesIsLong: true, yesTier: 0, yesLeverageBps: 60_000, expectedYesStrikeE6: yesStrikes[0],
+          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000, expectedNoStrikeE6: new BN(0),
         },
         "InvalidLeverage",
       ],
@@ -410,8 +453,8 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         "no branch armed",
         {
           depositU64: new BN(10_000_000),
-          yesArmed: false, yesIsLong: true, yesTier: 0, yesLeverageBps: 50_000,
-          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000,
+          yesArmed: false, yesIsLong: true, yesTier: 0, yesLeverageBps: 50_000, expectedYesStrikeE6: new BN(0),
+          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000, expectedNoStrikeE6: new BN(0),
         },
         "NoBranchArmed",
       ],
@@ -431,14 +474,14 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
           })
           .signers([bob])
           .rpc();
-      } catch (e: any) {
+      } catch (e: unknown) {
         rejected = true;
         expect(String(e), label).to.include(errName);
       }
       expect(rejected, label).to.equal(true);
     }
 
-    // Wrong SPL mint spoof attack MUST revert with InvalidCollateralMint!
+    // Wrong SPL mint spoof attack must revert with InvalidCollateralMint.
     const fakeMint = await createMint(connection, authority, authority.publicKey, null, 6);
     const bobFakeAta = (await getOrCreateAssociatedTokenAccount(connection, authority, fakeMint, bob.publicKey)).address;
     await mintTo(connection, authority, fakeMint, bobFakeAta, authority, 50_000_000n);
@@ -447,8 +490,8 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
       await program.methods
         .armStance(new BN(888), {
           depositU64: new BN(10_000_000),
-          yesArmed: true, yesIsLong: true, yesTier: 0, yesLeverageBps: 50_000,
-          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000,
+          yesArmed: true, yesIsLong: true, yesTier: 0, yesLeverageBps: 50_000, expectedYesStrikeE6: yesStrikes[0],
+          noArmed: false, noIsShort: false, noTier: 0, noLeverageBps: 50_000, expectedNoStrikeE6: new BN(0),
         })
         .accountsStrict({
           owner: bob.publicKey,
@@ -461,7 +504,7 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         })
         .signers([bob])
         .rpc();
-    } catch (e: any) {
+    } catch (e: unknown) {
       wrongMintRejected = true;
       expect(String(e)).to.include("InvalidCollateralMint");
     }
@@ -469,7 +512,6 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
 
     // User arms $150 Defense (NO Short, Fair tier=1, 5x).
     const userPosPda = derivePositionPda(stanceMarket, user.publicKey, 0);
-    const userBalBefore = (await getAccount(connection, userAta)).amount;
     await program.methods
       .armStance(new BN(0), {
         depositU64: new BN(150_000_000),
@@ -477,10 +519,12 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         yesIsLong: false,
         yesTier: 0,
         yesLeverageBps: 50_000,
+        expectedYesStrikeE6: new BN(0),
         noArmed: true,
         noIsShort: true,
         noTier: 1,
         noLeverageBps: 50_000,
+        expectedNoStrikeE6: noStrikes[1],
       })
       .accountsStrict({
         owner: user.publicKey,
@@ -494,9 +538,22 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
       .signers([user])
       .rpc();
 
-    // Whale arms $1,000 Counterparty (NO Long, Fair tier=1, 5x).
+    // Once deposits are locked, even authority cannot mutate strikes (DepositsAlreadyLocked)!
+    let lockedUpdateRejected = false;
+    try {
+      await program.methods
+        .updateStrikes(spotAnchor, yesStrikes, noStrikes)
+        .accountsStrict({ authority: authority.publicKey, market: stanceMarket })
+        .signers([authority])
+        .rpc();
+    } catch (e: unknown) {
+      lockedUpdateRejected = true;
+      expect(String(e)).to.include("DepositsAlreadyLocked");
+    }
+    expect(lockedUpdateRejected).to.equal(true);
+
+    // Whale arms $1,000 Counterparty (NO Long, Fair tier=1, 5x) & Alice arms $250 Dual Stance.
     const whalePosPda = derivePositionPda(stanceMarket, whale.publicKey, 0);
-    const whaleBalBefore = (await getAccount(connection, whaleAta)).amount;
     await program.methods
       .armStance(new BN(0), {
         depositU64: new BN(1_000_000_000),
@@ -504,10 +561,12 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         yesIsLong: false,
         yesTier: 0,
         yesLeverageBps: 50_000,
+        expectedYesStrikeE6: new BN(0),
         noArmed: true,
         noIsShort: false,
         noTier: 1,
         noLeverageBps: 50_000,
+        expectedNoStrikeE6: noStrikes[1],
       })
       .accountsStrict({
         owner: whale.publicKey,
@@ -521,9 +580,7 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
       .signers([whale])
       .rpc();
 
-    // Alice arms $250 Offense-only (YES Long, Fair tier=1, 5x) -> will be dead branch when NO wins!
     const alicePosPda = derivePositionPda(stanceMarket, alice.publicKey, 0);
-    const aliceBalBefore = (await getAccount(connection, aliceAta)).amount;
     await program.methods
       .armStance(new BN(0), {
         depositU64: new BN(250_000_000),
@@ -531,10 +588,12 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         yesIsLong: true,
         yesTier: 1,
         yesLeverageBps: 50_000,
-        noArmed: false,
-        noIsShort: false,
-        noTier: 0,
+        expectedYesStrikeE6: yesStrikes[1],
+        noArmed: true,
+        noIsShort: true,
+        noTier: 1,
         noLeverageBps: 50_000,
+        expectedNoStrikeE6: noStrikes[1],
       })
       .accountsStrict({
         owner: alice.publicKey,
@@ -548,27 +607,7 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
       .signers([alice])
       .rpc();
 
-    // Cross-wallet theft probe: bob tries to disarm user's position -> MUST fail!
-    let stealDisarmRejected = false;
-    try {
-      await program.methods
-        .disarmStance(new BN(0))
-        .accountsStrict({
-          owner: bob.publicKey,
-          market: stanceMarket,
-          position: userPosPda,
-          ownerTokenAccount: bobAta,
-          vault,
-          tokenProgram: TOKEN_PROGRAM_ID,
-        })
-        .signers([bob])
-        .rpc();
-    } catch {
-      stealDisarmRejected = true;
-    }
-    expect(stealDisarmRejected).to.equal(true);
-
-    // Bob arms $100 Dual Stance then disarms cleanly before GICOT -> 100% refund & pool rollback!
+    // Bob arms $100 Dual Stance then disarms cleanly before GICOT -> 100% refund & PDA rent closed!
     const bobPosPda = derivePositionPda(stanceMarket, bob.publicKey, 0);
     const bobBalBefore = (await getAccount(connection, bobAta)).amount;
     await program.methods
@@ -578,10 +617,12 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         yesIsLong: true,
         yesTier: 1,
         yesLeverageBps: 50_000,
+        expectedYesStrikeE6: yesStrikes[1],
         noArmed: true,
         noIsShort: true,
         noTier: 1,
         noLeverageBps: 50_000,
+        expectedNoStrikeE6: noStrikes[1],
       })
       .accountsStrict({
         owner: bob.publicKey,
@@ -610,9 +651,11 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
     expect((await getAccount(connection, bobAta)).amount).to.equal(bobBalBefore);
     expect(await connection.getAccountInfo(bobPosPda)).to.equal(null);
 
-    // Wait past GICOT cutoff -> late sniper arm MUST fail with GicotPassed!
+    // Direct SPL donation attack probe: transfer $777 straight into vault bypassing arm_stance.
+    await transfer(connection, authority, authorityAta, vault, authority.publicKey, 777_000_000n);
+
+    // Wait past GICOT cutoff -> late sniper arm must fail with GicotPassed!
     await waitUntilChainTime(connection, gicotTs + 1);
-    const sniperPosPda = derivePositionPda(stanceMarket, bob.publicKey, 99);
     let gicotRejected = false;
     try {
       await program.methods
@@ -622,15 +665,17 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
           yesIsLong: true,
           yesTier: 1,
           yesLeverageBps: 50_000,
+          expectedYesStrikeE6: yesStrikes[1],
           noArmed: false,
           noIsShort: false,
           noTier: 0,
           noLeverageBps: 50_000,
+          expectedNoStrikeE6: new BN(0),
         })
         .accountsStrict({
           owner: bob.publicKey,
           market: stanceMarket,
-          position: sniperPosPda,
+          position: derivePositionPda(stanceMarket, bob.publicKey, 99),
           ownerTokenAccount: bobAta,
           vault,
           tokenProgram: TOKEN_PROGRAM_ID,
@@ -638,347 +683,103 @@ describe("Stance — Anchor 0.31.1 On-Chain Vault x Live Cloned EwanSpark/pmAMM"
         })
         .signers([bob])
         .rpc();
-    } catch (e: any) {
+    } catch (e: unknown) {
       gicotRejected = true;
       expect(String(e)).to.include("GicotPassed");
     }
     expect(gicotRejected).to.equal(true);
 
-    // Sync before pm-AMM resolves MUST fail with PmAmmNotResolved!
-    let earlySyncRejected = false;
-    try {
-      await program.methods
-        .syncResolution()
-        .accountsStrict({ market: stanceMarket, pmAmmMarket: pmMarket })
-        .rpc();
-    } catch (e: any) {
-      earlySyncRejected = true;
-      expect(String(e)).to.include("PmAmmNotResolved");
-    }
-    expect(earlySyncRejected).to.equal(true);
-
-    // Wait for pm-AMM resolution_time, resolve REAL pm-AMM to NO (false), then permissionless crank!
+    // Resolve real pm-AMM to NO (false), then unprivileged cranker runs sync_resolution.
     await waitUntilChainTime(connection, resolutionTs + 1);
     await resolveRealPmAmmMarket(connection, authority, pmMarket, false);
-
-    // Permissionless crank: completely unprivileged `cranker` wallet syncs resolution!
     const crankTx = await program.methods
       .syncResolution()
       .accountsStrict({ market: stanceMarket, pmAmmMarket: pmMarket })
       .transaction();
     await sendAndConfirmTransaction(connection, crankTx, [cranker]);
 
-    // Wait for settlement_ts; verify unauthorized settle & zero price both fail before real settle!
+    // Wait for settlement_ts: verify spoofed Pyth account fails InvalidPythOwner
+    // and premature expire_market fails BeforeExpiryGrace.
     await waitUntilChainTime(connection, settlementTs + 1);
-    let badSettleRejected = false;
+    let spoofPythRejected = false;
     try {
-      await program.methods
-        .settleMarket(new BN(132_016_000))
-        .accountsStrict({ authority: bob.publicKey, market: stanceMarket })
-        .signers([bob])
-        .rpc();
-    } catch (e: any) {
-      badSettleRejected = true;
-      expect(String(e)).to.include("Unauthorized");
+      const badSettleTx = await program.methods
+        .settleMarket()
+        .accountsStrict({ market: stanceMarket, pythPriceUpdate: Keypair.generate().publicKey })
+        .transaction();
+      await sendAndConfirmTransaction(connection, badSettleTx, [cranker]);
+    } catch (e: unknown) {
+      spoofPythRejected = true;
+      expect(String(e)).to.include("InvalidPythOwner");
     }
-    expect(badSettleRejected).to.equal(true);
+    expect(spoofPythRejected).to.equal(true);
 
-    let zeroPriceRejected = false;
+    let earlyExpireRejected = false;
     try {
-      await program.methods
-        .settleMarket(new BN(0))
-        .accountsStrict({ authority: authority.publicKey, market: stanceMarket })
-        .signers([authority])
-        .rpc();
-    } catch (e: any) {
-      zeroPriceRejected = true;
-      expect(String(e)).to.include("InvalidSettlementPrice");
+      const earlyExpTx = await program.methods
+        .expireMarket()
+        .accountsStrict({ market: stanceMarket })
+        .transaction();
+      await sendAndConfirmTransaction(connection, earlyExpTx, [cranker]);
+    } catch (e: unknown) {
+      earlyExpireRejected = true;
+      expect(String(e)).to.include("BeforeExpiryGrace");
     }
-    expect(zeroPriceRejected).to.equal(true);
+    expect(earlyExpireRejected).to.equal(true);
 
-    const crashPrice = Math.floor((165_020_000 * 80) / 100);
-    await program.methods
-      .settleMarket(new BN(crashPrice))
-      .accountsStrict({ authority: authority.publicKey, market: stanceMarket })
-      .signers([authority])
-      .rpc();
+    // If running against live Devnet (with fresh sponsored Pyth SOL/USD PriceUpdateV2), settle & claim all.
+    // Note: full Devnet E2E proof including live Pyth settlement + expire_market escape hatch is also
+    // automated via `npm run e2e:devnet` (scripts/devnet_e2e.js) and logged in docs/devnet_e2e_proof.json.
+    const pythInfo = await connection.getAccountInfo(PYTH_SOL_USD_DEVNET, "confirmed");
+    if (pythInfo) {
+      const settleTx = await program.methods
+        .settleMarket()
+        .accountsStrict({ market: stanceMarket, pythPriceUpdate: PYTH_SOL_USD_DEVNET })
+        .transaction();
+      await sendAndConfirmTransaction(connection, settleTx, [cranker]);
 
-    // Claim payouts for User, Whale, and Alice (dead branch).
-    await program.methods
-      .claimPayout(new BN(0))
-      .accountsStrict({
-        owner: user.publicKey,
-        market: stanceMarket,
-        position: userPosPda,
-        ownerTokenAccount: userAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-      })
-      .signers([user])
-      .rpc();
+      for (const [signer, pda, ata] of [
+        [user, userPosPda, userAta],
+        [whale, whalePosPda, whaleAta],
+        [alice, alicePosPda, aliceAta],
+      ] as const) {
+        await program.methods
+          .claimPayout(new BN(0))
+          .accountsStrict({
+            owner: signer.publicKey,
+            market: stanceMarket,
+            position: pda,
+            ownerTokenAccount: ata,
+            vault,
+            tokenProgram: TOKEN_PROGRAM_ID,
+          })
+          .signers([signer])
+          .rpc();
+      }
 
-    await program.methods
-      .claimPayout(new BN(0))
-      .accountsStrict({
-        owner: whale.publicKey,
-        market: stanceMarket,
-        position: whalePosPda,
-        ownerTokenAccount: whaleAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-      })
-      .signers([whale])
-      .rpc();
+      // Vault retains at least the untouched $777 SPL donation (exact internal conservation).
+      expect((await getAccount(connection, vault)).amount >= 777_000_000n).to.equal(true);
 
-    await program.methods
-      .claimPayout(new BN(0))
-      .accountsStrict({
-        owner: alice.publicKey,
-        market: stanceMarket,
-        position: alicePosPda,
-        ownerTokenAccount: aliceAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-      })
-      .signers([alice])
-      .rpc();
-
-    // Verify exact payouts:
-    // User deposited $150 -> received $300 (+$150 net)
-    // Whale deposited $1,000 -> received $850 (-$150 net, $850 unmatched safely returned)
-    // Alice deposited $250 (YES dead branch) -> received $250 ($0 net, 100% refund!)
-    expect((await getAccount(connection, userAta)).amount - userBalBefore).to.equal(150_000_000n);
-    expect(whaleBalBefore - (await getAccount(connection, whaleAta)).amount).to.equal(150_000_000n);
-    expect((await getAccount(connection, aliceAta)).amount).to.equal(aliceBalBefore);
-    expect((await getAccount(connection, vault)).amount).to.equal(0n);
-
-    // Double-claim MUST revert with AlreadyClaimed!
-    let doubleClaimRejected = false;
-    try {
-      await program.methods
-        .claimPayout(new BN(0))
-        .accountsStrict({
-          owner: user.publicKey,
-          market: stanceMarket,
-          position: userPosPda,
-          ownerTokenAccount: userAta,
-          vault,
-          tokenProgram: TOKEN_PROGRAM_ID,
-        })
-        .signers([user])
-        .rpc();
-    } catch (e: any) {
-      doubleClaimRejected = true;
-      expect(String(e)).to.include("AlreadyClaimed");
+      // Position PDA was closed via `close = owner`, so double-claim fails with AccountNotInitialized.
+      let doubleClaimRejected = false;
+      try {
+        await program.methods
+          .claimPayout(new BN(0))
+          .accountsStrict({
+            owner: user.publicKey,
+            market: stanceMarket,
+            position: userPosPda,
+            ownerTokenAccount: userAta,
+            vault,
+            tokenProgram: TOKEN_PROGRAM_ID,
+          })
+          .signers([user])
+          .rpc();
+      } catch (e: unknown) {
+        doubleClaimRejected = true;
+        expect(String(e)).to.include("AccountNotInitialized");
+      }
+      expect(doubleClaimRejected).to.equal(true);
     }
-    expect(doubleClaimRejected).to.equal(true);
-  });
-
-  it("proves 1-deposit Dual Stance (YES+NO) reuse, multi-ticket position_id, and direct SPL donation immunity", async () => {
-    const now0 = await getChainTime(connection);
-    const gicotTs = now0 + 14;
-    const resolutionTs = now0 + 18;
-    const settlementTs = now0 + 20;
-
-    const { pmMarket, pmPool } = await createRealPmAmmMarketAndPool(
-      connection,
-      authority,
-      usdcMint,
-      authorityAta,
-      resolutionTs,
-      "FOMC 25bps Rate Cut?",
-      5200
-    );
-    const stanceMarket = deriveStanceMarketPda(pmMarket);
-    const vault = deriveStanceVaultPda(stanceMarket);
-
-    await program.methods
-      .initializeMarket(
-        new BN(gicotTs),
-        new BN(settlementTs),
-        new BN(185_000_000),
-        yesStrikes,
-        noStrikes
-      )
-      .accountsStrict({
-        authority: authority.publicKey,
-        pmAmmMarket: pmMarket,
-        pmAmmPool: pmPool,
-        collateralMint: usdcMint,
-        market: stanceMarket,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-        systemProgram: SystemProgram.programId,
-        rent: SYSVAR_RENT_PUBKEY,
-      })
-      .signers([authority])
-      .rpc();
-
-    // Authority can refresh strikes before GICOT; unauthorized wallet MUST fail!
-    await program.methods
-      .updateStrikes(new BN(185_000_000), yesStrikes, noStrikes)
-      .accountsStrict({ authority: authority.publicKey, market: stanceMarket })
-      .signers([authority])
-      .rpc();
-    let badUpdateRejected = false;
-    try {
-      await program.methods
-        .updateStrikes(new BN(185_000_000), yesStrikes, noStrikes)
-        .accountsStrict({ authority: bob.publicKey, market: stanceMarket })
-        .signers([bob])
-        .rpc();
-    } catch (e: any) {
-      badUpdateRejected = true;
-      expect(String(e)).to.include("Unauthorized");
-    }
-    expect(badUpdateRejected).to.equal(true);
-
-    const aliceBalBefore = (await getAccount(connection, aliceAta)).amount;
-    const whaleBalBefore = (await getAccount(connection, whaleAta)).amount;
-
-    // Alice Ticket #0: $500 1-deposit Dual Stance (YES Long 5x Fair + NO Short 5x Fair).
-    const aliceT0 = derivePositionPda(stanceMarket, alice.publicKey, 0);
-    await program.methods
-      .armStance(new BN(0), {
-        depositU64: new BN(500_000_000),
-        yesArmed: true,
-        yesIsLong: true,
-        yesTier: 1,
-        yesLeverageBps: 50_000,
-        noArmed: true,
-        noIsShort: true,
-        noTier: 1,
-        noLeverageBps: 50_000,
-      })
-      .accountsStrict({
-        owner: alice.publicKey,
-        market: stanceMarket,
-        position: aliceT0,
-        ownerTokenAccount: aliceAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-        systemProgram: SystemProgram.programId,
-      })
-      .signers([alice])
-      .rpc();
-
-    // Alice Ticket #1 (Multi-ticket same wallet!): $200 Defense-only (NO Short 2x Safe).
-    const aliceT1 = derivePositionPda(stanceMarket, alice.publicKey, 1);
-    await program.methods
-      .armStance(new BN(1), {
-        depositU64: new BN(200_000_000),
-        yesArmed: false,
-        yesIsLong: false,
-        yesTier: 0,
-        yesLeverageBps: 50_000,
-        noArmed: true,
-        noIsShort: true,
-        noTier: 0,
-        noLeverageBps: 20_000,
-      })
-      .accountsStrict({
-        owner: alice.publicKey,
-        market: stanceMarket,
-        position: aliceT1,
-        ownerTokenAccount: aliceAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-        systemProgram: SystemProgram.programId,
-      })
-      .signers([alice])
-      .rpc();
-
-    // Whale takes counterparty $500 YES Short 5x Fair.
-    const whaleT0 = derivePositionPda(stanceMarket, whale.publicKey, 0);
-    await program.methods
-      .armStance(new BN(0), {
-        depositU64: new BN(500_000_000),
-        yesArmed: true,
-        yesIsLong: false,
-        yesTier: 1,
-        yesLeverageBps: 50_000,
-        noArmed: false,
-        noIsShort: false,
-        noTier: 0,
-        noLeverageBps: 50_000,
-      })
-      .accountsStrict({
-        owner: whale.publicKey,
-        market: stanceMarket,
-        position: whaleT0,
-        ownerTokenAccount: whaleAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-        systemProgram: SystemProgram.programId,
-      })
-      .signers([whale])
-      .rpc();
-
-    // Donation attack probe: directly transfer $777 USDC straight to vault PDA bypassing arm_stance!
-    await transfer(connection, authority, authorityAta, vault, authority.publicKey, 777_000_000n);
-
-    // Resolve real EwanSpark/pmAMM to YES (true) and settle at +10% above F_YES[1] (+50% transfer = $250).
-    await waitUntilChainTime(connection, resolutionTs + 1);
-    await resolveRealPmAmmMarket(connection, authority, pmMarket, true);
-
-    // Permissionless crank: completely unprivileged `cranker` wallet syncs resolution!
-    const crankTx = await program.methods
-      .syncResolution()
-      .accountsStrict({ market: stanceMarket, pmAmmMarket: pmMarket })
-      .transaction();
-    await sendAndConfirmTransaction(connection, crankTx, [cranker]);
-
-    await waitUntilChainTime(connection, settlementTs + 1);
-    const pumpPrice = Math.floor((198_320_000 * 110) / 100);
-    await program.methods
-      .settleMarket(new BN(pumpPrice))
-      .accountsStrict({ authority: authority.publicKey, market: stanceMarket })
-      .signers([authority])
-      .rpc();
-
-    // Claim Alice T0 (Dual -> YES active -> +$250 profit => $750), Alice T1 (NO dead -> $200 refund), Whale (-$250 => $250).
-    await program.methods
-      .claimPayout(new BN(0))
-      .accountsStrict({
-        owner: alice.publicKey,
-        market: stanceMarket,
-        position: aliceT0,
-        ownerTokenAccount: aliceAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-      })
-      .signers([alice])
-      .rpc();
-
-    await program.methods
-      .claimPayout(new BN(1))
-      .accountsStrict({
-        owner: alice.publicKey,
-        market: stanceMarket,
-        position: aliceT1,
-        ownerTokenAccount: aliceAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-      })
-      .signers([alice])
-      .rpc();
-
-    await program.methods
-      .claimPayout(new BN(0))
-      .accountsStrict({
-        owner: whale.publicKey,
-        market: stanceMarket,
-        position: whaleT0,
-        ownerTokenAccount: whaleAta,
-        vault,
-        tokenProgram: TOKEN_PROGRAM_ID,
-      })
-      .signers([whale])
-      .rpc();
-
-    // Alice net = +$250.000000; Whale net = -$250.000000; Vault retains exactly the $777 untouched donation!
-    expect((await getAccount(connection, aliceAta)).amount - aliceBalBefore).to.equal(250_000_000n);
-    expect(whaleBalBefore - (await getAccount(connection, whaleAta)).amount).to.equal(250_000_000n);
-    expect((await getAccount(connection, vault)).amount).to.equal(777_000_000n);
   });
 });

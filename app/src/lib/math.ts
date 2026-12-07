@@ -289,18 +289,30 @@ export function formatSignedUsdE6(amountE6: bigint, decimals = 2): string {
   return formatUsdE6(amountE6, decimals);
 }
 
-/** Parse clean decimal string (e.g. "300" or "125.50") to exact micro-USDC BigInt. */
+/** Parse strictly non-negative decimal USD string (e.g. "300", "$1,250.50", "0.5") to exact micro-USDC BigInt. */
 export function parseUsdInputToE6(raw: string): bigint {
-  const cleaned = raw.replace(/[^0-9.]/g, "");
-  if (!cleaned) return 0n;
-  const parts = cleaned.split(".");
-  const wholePart = parts[0] || "0";
-  const fracPart = (parts[1] || "").slice(0, 6).padEnd(6, "0");
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 32) return 0n;
+  const withoutDollar = trimmed.startsWith("$") ? trimmed.slice(1).trim() : trimmed;
+  if (!/^(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?$|^\.\d+$/.test(withoutDollar)) {
+    return 0n;
+  }
+  const normalized = withoutDollar.replace(/,/g, "");
+  const [wholePart = "0", fracRaw = ""] = normalized.split(".");
+  const fracPart = fracRaw.slice(0, 6).padEnd(6, "0");
   try {
-    return BigInt(wholePart) * MICRO_SCALE + BigInt(fracPart);
+    return BigInt(wholePart || "0") * MICRO_SCALE + BigInt(fracPart);
   } catch {
     return 0n;
   }
+}
+
+/** Exact BigInt decimal formatter for text inputs (floors naturally; never rounds up past bankroll). */
+export function formatExactUsdInput(amountE6: bigint): string {
+  if (amountE6 <= 0n) return "0";
+  const whole = amountE6 / MICRO_SCALE;
+  const frac = (amountE6 % MICRO_SCALE).toString().padStart(6, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole.toString();
 }
 
 export function formatProbPct(probE6: bigint, decimals = 0): string {

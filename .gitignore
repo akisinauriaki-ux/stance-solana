@@ -28,6 +28,7 @@ app/dist/
 app/.vite/
 *.tsbuildinfo
 *.log
+*.mp4
 
 # OS / Editor
 .DS_Store

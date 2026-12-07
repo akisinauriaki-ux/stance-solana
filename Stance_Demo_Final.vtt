@@ -1,261 +1,237 @@
 WEBVTT
 
 1
-00:00:00.550 --> 00:00:03.254
-Hi, I'm Archil, building Stance for the Solana
+00:00:00.350 --> 00:00:02.350
+Hi, I'm Archil, building Stance
 
 2
-00:00:03.274 --> 00:00:05.919
-Perps and Prediction Markets Hackathon.
+00:00:02.370 --> 00:00:05.510
+for the Solana Perps and Prediction Markets Hackathon.
 
 3
-00:00:05.939 --> 00:00:08.761
-Before a major catalyst like an FOMC decision or
+00:00:05.930 --> 00:00:08.390
+Before a major event like an FOMC decision
 
 4
-00:00:08.781 --> 00:00:10.952
-CPI print, traders get trapped.
+00:00:08.410 --> 00:00:10.830
+or CPI report, traders get trapped.
 
 5
-00:00:10.972 --> 00:00:12.788
+00:00:11.430 --> 00:00:13.050
 Open a five-times perp early,
 
 6
-00:00:12.808 --> 00:00:15.571
-and a fake rumor wick liquidates you before the
+00:00:13.730 --> 00:00:15.710
+and a fake rumor wick liquidates you
 
 7
-00:00:15.591 --> 00:00:16.874
-news even drops.
+00:00:15.730 --> 00:00:17.010
+before the news even drops.
 
 8
-00:00:16.894 --> 00:00:19.775
-Wait for the news, and bots gap the market before
+00:00:17.630 --> 00:00:21.370
+Wait for the news, and bots move the market
 
 9
-00:00:19.795 --> 00:00:21.137
-your order lands.
+00:00:21.390 --> 00:00:23.330
+before your order lands.
 
 10
-00:00:21.157 --> 00:00:23.802
+00:00:24.050 --> 00:00:27.110
 Stance fixes this by locking one USDC deposit
 
 11
-00:00:23.822 --> 00:00:26.644
-across mutually exclusive YES and NO branches,
+00:00:27.130 --> 00:00:29.150
+across both YES and NO branches —
 
 12
-00:00:26.664 --> 00:00:29.250
-powered zero-CPI by live EwanSpark pm-AMM on
+00:00:29.670 --> 00:00:34.530
+reading live EwanSpark pm-AMM directly on Solana Devnet.
 
 13
-00:00:29.270 --> 00:00:30.554
-Solana Devnet.
+00:00:35.030 --> 00:00:37.050
+On the left, I select Dual Stance
 
 14
-00:00:31.004 --> 00:00:33.622
-On the left, I select Dual Stance with a single
+00:00:37.070 --> 00:00:39.090
+with a single three-hundred-dollar deposit
 
 15
-00:00:33.642 --> 00:00:35.980
-three-hundred-dollar deposit at five-times
+00:00:39.110 --> 00:00:42.750
+at five-times leverage on the Fair tier.
 
 16
-00:00:36.000 --> 00:00:38.169
-leverage on the Fair strike tier.
-
-17
-00:00:38.189 --> 00:00:40.414
+00:00:43.470 --> 00:00:45.710
 Because YES and NO cannot both happen,
 
+17
+00:00:46.270 --> 00:00:49.530
+one deposit arms both plans at the same time —
+
 18
-00:00:40.434 --> 00:00:43.052
-one deposit arms both plans at once — two-times
+00:00:49.930 --> 00:00:51.290
+two-times capital reuse,
 
 19
-00:00:43.072 --> 00:00:45.802
-capital reuse, mathematically one hundred percent
+00:00:51.750 --> 00:00:53.710
+mathematically one hundred percent solvent.
 
 20
-00:00:45.822 --> 00:00:46.588
-solvent.
+00:00:54.390 --> 00:00:57.410
+On the right, our live No-Arbitrage Curve
 
 21
-00:00:46.608 --> 00:00:49.283
-On the right, our live No-Arbitrage Curve solves
+00:00:57.430 --> 00:01:01.790
+prices conditional strikes from EwanSpark's
 
 22
-00:00:49.303 --> 00:00:51.752
-conditional forward strikes from EwanSpark's
-
-23
-00:00:51.772 --> 00:00:53.268
+00:01:01.810 --> 00:01:03.530
 Gaussian pm-AMM odds.
 
-24
-00:00:53.288 --> 00:00:55.232
+23
+00:01:03.870 --> 00:01:04.990
 As I drag the probability slider,
 
+24
+00:01:05.010 --> 00:01:08.930
+F-YES and F-NO rebalance smoothly
+
 25
-00:00:55.252 --> 00:00:57.870
-F-YES and F-NO rebalance smoothly while keeping
+00:01:08.950 --> 00:01:14.630
+while keeping weighted expectation locked to live Pyth spot.
 
 26
-00:00:57.890 --> 00:01:00.396
-weighted expectation locked to live Pyth spot
-
-27
-00:01:00.416 --> 00:01:02.088
-within one micro-USDC.
-
-28
-00:01:02.538 --> 00:01:05.139
+00:01:15.210 --> 00:01:17.950
 Now I click Arm Dual Stance to lock ticket zero
 
+27
+00:01:18.250 --> 00:01:20.030
+into the FOMC Hold vault,
+
+28
+00:01:20.310 --> 00:01:22.370
+and run the Pre-News Rumor Crash-Test.
+
 29
-00:01:05.159 --> 00:01:07.817
-into the FOMC Hold vault, and watch the Pre-News
+00:01:22.890 --> 00:01:24.890
+Using honest isolated-margin math,
 
 30
-00:01:07.837 --> 00:01:09.099
-Rumor Crash-Test.
+00:01:25.390 --> 00:01:27.630
+a minus sixteen percent fake rumor wick
 
 31
-00:01:09.119 --> 00:01:11.553
-Using honest isolated-margin math — one over
+00:01:27.650 --> 00:01:31.990
+wipes a standard five-times perp straight to zero:
 
 32
-00:01:11.573 --> 00:01:14.342
-five-times minus four percent maintenance margin —
-
-33
-00:01:14.362 --> 00:01:16.964
-a minus sixteen percent fake rumor wick wipes a
-
-34
-00:01:16.984 --> 00:01:19.418
-standard five-times perp straight to zero:
-
-35
-00:01:19.438 --> 00:01:20.366
+00:01:32.290 --> 00:01:32.890
 LIQUIDATED.
 
+33
+00:01:33.290 --> 00:01:35.690
+Right next to it, Stance holds flat
+
+34
+00:01:35.710 --> 00:01:39.310
+at three hundred dollars with zero percent drawdown,
+
+35
+00:01:39.530 --> 00:01:40.970
+because the vault stays dormant
+
 36
-00:01:20.386 --> 00:01:23.099
-Right next to it, Stance holds completely flat at
+00:01:40.990 --> 00:01:44.190
+until pm-AMM actually resolves on-chain.
 
 37
-00:01:23.119 --> 00:01:25.943
-three hundred dollars with zero percent drawdown,
+00:01:44.790 --> 00:01:47.390
+Now let's test multi-vault isolation and resolution.
 
 38
-00:01:25.963 --> 00:01:28.397
-because the vault stays dormant until pm-AMM
+00:01:48.110 --> 00:01:49.310
+I switch to US CPI,
 
 39
-00:01:28.417 --> 00:01:30.358
-actually resolves on-chain.
+00:01:50.030 --> 00:01:52.110
+arm a two-hundred-dollar Defense shield,
 
 40
-00:01:30.808 --> 00:01:33.790
-Let's test multi-vault isolation and resolution.
+00:01:52.770 --> 00:01:56.070
+and switch back to resolve FOMC as YES.
 
 41
-00:01:33.810 --> 00:01:36.237
-I switch to US CPI, arm a two-hundred-dollar
-
-42
-00:01:36.257 --> 00:01:39.017
-Defense shield, and switch back to resolve FOMC as
-
-43
-00:01:39.037 --> 00:01:39.573
-YES.
-
-44
-00:01:39.593 --> 00:01:41.964
+00:01:56.990 --> 00:01:59.890
 Stance activates only the winning branch,
 
+42
+00:02:01.350 --> 00:02:04.170
+caps every payout to locked counterparty collateral,
+
+43
+00:02:04.790 --> 00:02:06.030
+and refunds one hundred percent
+
+44
+00:02:06.050 --> 00:02:07.630
+on the dead branch automatically.
+
 45
-00:01:41.984 --> 00:01:44.188
-caps every payout to locked counterparty
+00:02:08.450 --> 00:02:10.690
+And because over two hundred historical
 
 46
-00:01:44.208 --> 00:01:46.912
-collateral, and automatically refunds one hundred
+00:02:10.710 --> 00:02:15.630
+Devnet pm-AMM markets stalled unresolved past expiry,
 
 47
-00:01:46.932 --> 00:01:48.747
-percent on the dead branch.
+00:02:16.310 --> 00:02:19.110
+Stance also includes permissionless expire-market —
 
 48
-00:01:48.767 --> 00:01:51.083
-And because we saw two hundred twenty-four
+00:02:19.810 --> 00:02:22.570
+unlocking a one hundred percent emergency refund
 
 49
-00:01:51.103 --> 00:01:53.807
-historical Devnet pm-AMM markets stall unresolved
+00:02:22.590 --> 00:02:24.990
+if any upstream market ever freezes.
 
 50
-00:01:53.827 --> 00:01:56.198
-past expiry, Stance includes permissionless
-
-51
-00:01:56.218 --> 00:01:58.811
-expire-market — unlocking a one hundred percent
-
-52
-00:01:58.831 --> 00:02:01.258
-emergency refund if any upstream market ever
-
-53
-00:02:01.278 --> 00:02:02.156
-freezes.
-
-54
-00:02:02.606 --> 00:02:05.581
+00:02:25.720 --> 00:02:28.540
 Everything is live right now on Solana Devnet.
 
-55
-00:02:05.601 --> 00:02:08.173
-Our Anchor program verified real multi-wallet
+51
+00:02:28.560 --> 00:02:31.960
+Our Anchor program verified real multi-wallet transactions:
 
-56
-00:02:08.193 --> 00:02:09.037
-transactions:
-
-57
-00:02:09.057 --> 00:02:11.226
+52
+00:02:32.300 --> 00:02:33.660
 six hundred fifty dollars deposited,
 
+53
+00:02:34.360 --> 00:02:36.900
+six hundred fifty dollars claimed with zero bad debt,
+
+54
+00:02:37.120 --> 00:02:40.900
+settled permissionlessly by live Pyth SOL-USD.
+
+55
+00:02:41.620 --> 00:02:45.300
+Behind the cockpit, our Go engine passes
+
+56
+00:02:45.320 --> 00:02:47.520
+ten thousand randomized conservation runs
+
+57
+00:02:47.540 --> 00:02:50.500
+with zero race conditions and zero security warnings.
+
 58
-00:02:11.246 --> 00:02:13.933
-six hundred fifty dollars claimed with zero bad
-
-59
-00:02:13.953 --> 00:02:16.410
-debt, settled permissionlessly by live Pyth
-
-60
-00:02:16.430 --> 00:02:17.216
-SOL-USD.
-
-61
-00:02:17.236 --> 00:02:20.039
-Behind the cockpit, our hardened Go engine passes
-
-62
-00:02:20.059 --> 00:02:22.688
-ten thousand randomized conservation runs with
-
-63
-00:02:22.708 --> 00:02:25.626
-zero race conditions and zero gosec warnings.
-
-64
-00:02:25.646 --> 00:02:27.527
+00:02:50.960 --> 00:02:52.580
 Try the live link yourself.
 
-65
-00:02:27.547 --> 00:02:30.354
-Don't guess the noise — pick your Stance!
+59
+00:02:53.200 --> 00:02:55.060
+Don't guess the noise — pick your Stance.

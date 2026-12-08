@@ -23,7 +23,7 @@ flowchart LR
         READER["Cached 15s Devnet Poller\nCircuit Breaker + Jitter Backoff\npm-AMM Gaussian p(t) + Pyth v2"]
         SOLVER["No-Arbitrage 3-Tier Strike Solver\np·F_YES + (1-p)·F_NO = S_0\n+ Crowd-Tilt Bonus"]
         STRESS["10,000-Run Invariant & Whipsaw\nConservation Suite + Fuzzers"]
-        API["Hardened REST API\nPer-IP Rate Limiter + Timeouts\n/api/v1/snapshot · /strikes · /crash-test"]
+        API["Hardened REST API\nPer-IP Rate Limiter + Timeouts\n/healthz · /api/v1/snapshot · /markets · /quote"]
         READER --> SOLVER --> API
     end
 
@@ -165,7 +165,7 @@ Zero external Go dependencies (`go 1.26`), `5/5` packages passing `go test -race
 - **`engine/pmamm/`** — Zero-dep Solana Devnet JSON-RPC client with bounded `http.Transport`, `Market`/`Pool` Borsh decoders (strict `0|1` bool checks, exact `10^18` raw-liquidity Gaussian `p(t)`, `NaN`/`Inf` guards), Pyth `PriceUpdateV2` decoder, and Go native fuzz targets (`FuzzDecodeMarket`, `FuzzDecodePool`).
 - **`engine/pricing/`** — 3-tier No-Arbitrage Conditional Forward solver (`p·F_YES + (1-p)·F_NO = S_0` verified to `<= 1` μUSDC), Crowd-Tilt efficiency/bonus calculator, and honest isolated-margin pre-news rumor crash simulator (`liq_drop = 1/lev - mmr`).
 - **`engine/vaultsim/`** — Exact Go mirror of Rust `math.rs` + **10,000-run randomized conservation, gap-jump, and pre-news whipsaw stress suite** proving `$0.000000` bad debt.
-- **`engine/api/` & `engine/cmd/server/`** — Production-hardened REST API (`/healthz`, `/api/v1/snapshot`, `/api/v1/strikes`, `/api/v1/crash-test`) with 15s background Devnet poller, circuit breaker + `crypto/rand` jitter backoff, per-IP token-bucket rate limiter with periodic stale-IP eviction, `64 KiB` `http.MaxBytesReader`, `ReadHeaderTimeout` + `http.TimeoutHandler`, panic recovery, CORS, and graceful `SIGTERM` drain (`wg.Wait()`).
+- **`engine/api/` & `engine/cmd/server/`** — Production-hardened REST API (`GET /healthz`, `GET /api/v1/snapshot`, `GET /api/v1/markets`, `POST /api/v1/quote`) with 15s background Devnet poller, circuit breaker + `crypto/rand` jitter backoff, bounded per-IP token-bucket rate limiter (exempting `/healthz`) with periodic stale-IP eviction, `64 KiB` `http.MaxBytesReader`, `ReadHeaderTimeout` / `ReadTimeout` / `WriteTimeout` / `IdleTimeout` + `http.TimeoutHandler`, `X-Content-Type-Options: nosniff`, panic recovery, CORS, and graceful `SIGTERM` drain (`wg.Wait()`).
 
 ---
 

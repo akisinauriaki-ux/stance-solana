@@ -124,13 +124,20 @@ func TestServerRoutesQuoteValidationAndRateLimit(t *testing.T) {
 	srv := NewServer(poller, limiter, ServerConfig{CORSOrigin: "*", Logger: newTestLogger()})
 	handler := srv.Routes()
 
-	// 1. GET /healthz
+	// 1. GET /healthz & security headers
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	req.RemoteAddr = "198.51.100.10:1234"
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("healthz status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("expected X-Content-Type-Options=nosniff, got %q", got)
+	}
+	httpSrv := NewHTTPServer(":0", handler)
+	if httpSrv.ReadHeaderTimeout <= 0 || httpSrv.ReadTimeout <= 0 || httpSrv.WriteTimeout <= 0 || httpSrv.IdleTimeout <= 0 {
+		t.Fatalf("expected all HTTP server timeouts configured, got %+v", httpSrv)
 	}
 
 	// 2. GET /api/v1/snapshot & /api/v1/markets
@@ -171,11 +178,30 @@ func TestServerRoutesQuoteValidationAndRateLimit(t *testing.T) {
 		t.Fatalf("expected 413 on oversized body, got %d", rec.Code)
 	}
 
-	// 5. Rate limiter enforces 429 after burst exhausted for a single IP.
+	// 4b. Adversarial MaxUint64 spotE6 rejected cleanly with 422 (no uint64 wrap).
+	overflowBody := `{"spotE6":18446744073709551615,"probYesE6":500000,"primaryPoolE6":18446744073709551615,"counterpartyPoolE6":18446744073709551615}`
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/quote", strings.NewReader(overflowBody))
+	req.RemoteAddr = "198.51.100.14:1234"
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 on MaxUint64 overflow payload, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 5. /healthz is exempt from per-IP rate limiting while /api/v1/* enforces 429 after burst.
+	for i := 0; i < 10; i++ {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.RemoteAddr = "203.0.113.99:9000"
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected /healthz exempt from rate limit on call %d, got %d", i, rec.Code)
+		}
+	}
 	hit429 := false
 	for i := 0; i < 8; i++ {
 		rec = httptest.NewRecorder()
-		req = httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/snapshot", nil)
 		req.RemoteAddr = "203.0.113.99:9000"
 		handler.ServeHTTP(rec, req)
 		if rec.Code == http.StatusTooManyRequests {
@@ -184,7 +210,7 @@ func TestServerRoutesQuoteValidationAndRateLimit(t *testing.T) {
 		}
 	}
 	if !hit429 {
-		t.Fatalf("expected 429 Too Many Requests after burst")
+		t.Fatalf("expected 429 Too Many Requests after burst on /api/v1/snapshot")
 	}
 }
 
@@ -198,14 +224,31 @@ func TestRateLimiterEvictionAndPanicRecovery(t *testing.T) {
 		return now
 	}
 	limiter := NewIPRateLimiter(5, 5, clock)
+	limiter.SetMaxClients(3)
 	if !limiter.Allow("192.0.2.1") {
 		t.Fatal("first request should be allowed")
 	}
 	mu.Lock()
+	now = now.Add(time.Second)
+	mu.Unlock()
+	_ = limiter.Allow("192.0.2.2")
+	mu.Lock()
+	now = now.Add(time.Second)
+	mu.Unlock()
+	_ = limiter.Allow("192.0.2.3")
+	mu.Lock()
+	now = now.Add(time.Second)
+	mu.Unlock()
+	// 4th distinct IP must evict the oldest client (192.0.2.1) so map stays bounded at maxClients=3.
+	_ = limiter.Allow("192.0.2.4")
+	if got := limiter.ClientCount(); got != 3 {
+		t.Fatalf("expected bounded client count 3, got %d", got)
+	}
+	mu.Lock()
 	now = now.Add(5 * time.Minute)
 	mu.Unlock()
-	if evicted := limiter.EvictStale(3 * time.Minute); evicted != 1 {
-		t.Fatalf("expected 1 evicted client, got %d", evicted)
+	if evicted := limiter.EvictStale(3 * time.Minute); evicted != 3 {
+		t.Fatalf("expected 3 evicted clients, got %d", evicted)
 	}
 
 	// TrustProxy uses rightmost valid X-Forwarded-For IP.

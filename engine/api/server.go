@@ -54,6 +54,8 @@ func NewHTTPServer(addr string, handler http.Handler) *http.Server {
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      12 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
@@ -187,21 +189,29 @@ func (s *Server) handleQuote(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+func (s *Server) handleRecoveredPanic(w http.ResponseWriter, r *http.Request, rec any) {
+	if rec == nil {
+		return
+	}
+	s.cfg.Logger.Error("recovered http handler panic", "path", r.URL.Path, "panic", rec)
+	w.Header().Set("Connection", "close")
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
+}
+
+func (s *Server) serveRecover(next http.Handler, w http.ResponseWriter, r *http.Request) {
+	defer func() { s.handleRecoveredPanic(w, r, recover()) }()
+	next.ServeHTTP(w, r)
+}
+
 func (s *Server) recoverPanicMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer func() {
-			if rec := recover(); rec != nil {
-				s.cfg.Logger.Error("recovered http handler panic", "path", r.URL.Path, "panic", rec)
-				w.Header().Set("Connection", "close")
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal server error"})
-			}
-		}()
-		next.ServeHTTP(w, r)
+		s.serveRecover(next, w, r)
 	})
 }
 
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Access-Control-Allow-Origin", s.cfg.CORSOrigin)
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
@@ -216,6 +226,10 @@ func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		ip := ExtractClientIP(r, s.cfg.TrustProxy)
 		if !s.limiter.Allow(ip) {
 			w.Header().Set("Retry-After", "1")
@@ -227,6 +241,7 @@ func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")

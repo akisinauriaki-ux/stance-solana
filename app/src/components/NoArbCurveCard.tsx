@@ -38,25 +38,20 @@ export function NoArbCurveCard({
   const mapX = (pPct: number) => PAD_L + ((pPct - 5) / 90) * (CHART_W - PAD_L - PAD_R);
   const mapY = (price: number) => PAD_T + ((maxY - price) / spanY) * (CHART_H - PAD_T - PAD_B);
 
-  const yesPath = useMemo(() => {
-    const pts: string[] = [];
+  const { yesPath, noPath } = useMemo(() => {
+    const xAt = (pPct: number) => PAD_L + ((pPct - 5) / 90) * (CHART_W - PAD_L - PAD_R);
+    const yAt = (price: number) => PAD_T + ((maxY - price) / spanY) * (CHART_H - PAD_T - PAD_B);
+    const yesPts: string[] = [];
+    const noPts: string[] = [];
     for (let p = 5; p <= 95; p += 5) {
       const fYes = spotNum * (1 + (1 - p / 100) * deltaNum);
-      pts.push(`${p === 5 ? "M" : "L"}${mapX(p).toFixed(1)},${mapY(fYes).toFixed(1)}`);
-    }
-    return pts.join(" ");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spotNum, deltaNum]);
-
-  const noPath = useMemo(() => {
-    const pts: string[] = [];
-    for (let p = 5; p <= 95; p += 5) {
       const fNo = spotNum * (1 - (p / 100) * deltaNum);
-      pts.push(`${p === 5 ? "M" : "L"}${mapX(p).toFixed(1)},${mapY(fNo).toFixed(1)}`);
+      const cmd = p === 5 ? "M" : "L";
+      yesPts.push(`${cmd}${xAt(p).toFixed(1)},${yAt(fYes).toFixed(1)}`);
+      noPts.push(`${cmd}${xAt(p).toFixed(1)},${yAt(fNo).toFixed(1)}`);
     }
-    return pts.join(" ");
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spotNum, deltaNum]);
+    return { yesPath: yesPts.join(" "), noPath: noPts.join(" ") };
+  }, [spotNum, deltaNum, maxY, spanY]);
 
   const pPct = Number(probYesE6) / 10_000;
   const curX = mapX(pPct);

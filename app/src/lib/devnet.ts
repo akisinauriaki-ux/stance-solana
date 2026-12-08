@@ -50,7 +50,7 @@ function combineSignal(outer?: AbortSignal, timeoutMs = 8000): {
   };
 }
 
-function decodeBase64ToBytes(b64: string): Uint8Array {
+export function decodeBase64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) {
@@ -59,7 +59,7 @@ function decodeBase64ToBytes(b64: string): Uint8Array {
   return out;
 }
 
-function decodePythPriceE6(bytes: Uint8Array): bigint | null {
+export function decodePythPriceE6(bytes: Uint8Array): bigint | null {
   if (bytes.length < 133 || bytes[40] !== 1) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const rawPrice = view.getBigInt64(73, true);
@@ -71,7 +71,7 @@ function decodePythPriceE6(bytes: Uint8Array): bigint | null {
   return rawPrice * 10n ** BigInt(expo + 6);
 }
 
-function decodeStanceMarket(address: string, bytes: Uint8Array): LiveVaultOnChain | null {
+export function decodeStanceMarket(address: string, bytes: Uint8Array): LiveVaultOnChain | null {
   if (bytes.length < 516) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const phaseIdx = bytes[288] ?? 0;

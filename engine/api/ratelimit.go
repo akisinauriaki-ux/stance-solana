@@ -9,6 +9,8 @@ import (
 	"time"
 )
 
+const defaultMaxClients = 4096
+
 type clientBucket struct {
 	tokens     float64
 	lastRefill time.Time
@@ -16,13 +18,15 @@ type clientBucket struct {
 }
 
 // IPRateLimiter is a race-safe per-IP token-bucket limiter with periodic eviction
-// of inactive clients ([lets_go_further_2025-p3-019], [learning_go_2nd_edition-p5-032]).
+// of inactive clients and a bounded client map cap ([lets_go_further_2025-p3-019],
+// [learning_go_2nd_edition-p5-032]).
 type IPRateLimiter struct {
-	mu      sync.Mutex
-	rate    float64
-	burst   float64
-	now     func() time.Time
-	clients map[string]*clientBucket
+	mu         sync.Mutex
+	rate       float64
+	burst      float64
+	maxClients int
+	now        func() time.Time
+	clients    map[string]*clientBucket
 }
 
 // NewIPRateLimiter creates a per-IP token bucket limiter.
@@ -37,11 +41,32 @@ func NewIPRateLimiter(ratePerSec, burst float64, nowFn func() time.Time) *IPRate
 		nowFn = time.Now
 	}
 	return &IPRateLimiter{
-		rate:    ratePerSec,
-		burst:   burst,
-		now:     nowFn,
-		clients: make(map[string]*clientBucket),
+		rate:       ratePerSec,
+		burst:      burst,
+		maxClients: defaultMaxClients,
+		now:        nowFn,
+		clients:    make(map[string]*clientBucket),
 	}
+}
+
+// SetMaxClients overrides the bounded client-map cap (<= 0 falls back to defaultMaxClients).
+func (l *IPRateLimiter) SetMaxClients(maxClients int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if maxClients <= 0 {
+		maxClients = defaultMaxClients
+	}
+	l.maxClients = maxClients
+	for len(l.clients) > l.maxClients {
+		l.evictOldestLocked()
+	}
+}
+
+// ClientCount returns the number of currently tracked client IP buckets.
+func (l *IPRateLimiter) ClientCount() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.clients)
 }
 
 // Allow consumes one token for ip if available.
@@ -52,6 +77,9 @@ func (l *IPRateLimiter) Allow(ip string) bool {
 	now := l.now()
 	c, ok := l.clients[ip]
 	if !ok {
+		if l.maxClients > 0 && len(l.clients) >= l.maxClients {
+			l.evictOldestLocked()
+		}
 		l.clients[ip] = &clientBucket{
 			tokens:     l.burst - 1,
 			lastRefill: now,
@@ -90,6 +118,22 @@ func (l *IPRateLimiter) EvictStale(maxIdle time.Duration) int {
 		}
 	}
 	return removed
+}
+
+func (l *IPRateLimiter) evictOldestLocked() {
+	var oldestIP string
+	var oldestSeen time.Time
+	first := true
+	for ip, c := range l.clients {
+		if first || c.lastSeen.Before(oldestSeen) || (c.lastSeen.Equal(oldestSeen) && ip < oldestIP) {
+			oldestIP = ip
+			oldestSeen = c.lastSeen
+			first = false
+		}
+	}
+	if !first {
+		delete(l.clients, oldestIP)
+	}
 }
 
 // StartEviction runs a tracked background goroutine that periodically evicts stale IPs

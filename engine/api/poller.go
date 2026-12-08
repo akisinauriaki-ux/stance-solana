@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/rand"
+	"log/slog"
 	"math/big"
 	"sync"
 	"time"
@@ -110,6 +111,7 @@ type Poller struct {
 	circuitMaxFails int
 	circuitCooldown time.Duration
 	now             func() time.Time
+	logger          *slog.Logger
 
 	mu                sync.RWMutex
 	snap              Snapshot
@@ -131,9 +133,13 @@ func NewPoller(fetcher Fetcher, targets []MarketTarget, interval time.Duration, 
 		nowFn = time.Now
 	}
 
+	logger := slog.Default()
 	seeded := make([]MarketFeed, 0, len(targets))
 	for _, t := range targets {
-		tiers, _ := pricing.ComputeThreeTierStrikes(t.DefaultSpotE6, t.DefaultProbE6, pricing.DefaultTierMoveE6)
+		tiers, err := pricing.ComputeThreeTierStrikes(t.DefaultSpotE6, t.DefaultProbE6, pricing.DefaultTierMoveE6)
+		if err != nil {
+			logger.Warn("failed to compute seed strikes for market target", "market_id", t.ID, "error", err)
+		}
 		seeded = append(seeded, MarketFeed{
 			ID:           t.ID,
 			Symbol:       t.Symbol,
@@ -157,6 +163,7 @@ func NewPoller(fetcher Fetcher, targets []MarketTarget, interval time.Duration, 
 		circuitMaxFails: 3,
 		circuitCooldown: 30 * time.Second,
 		now:             nowFn,
+		logger:          logger,
 		snap: Snapshot{
 			StanceProgramID: StanceProgramID,
 			PmAmmProgramID:  PmAmmProgramID,
@@ -256,7 +263,16 @@ func (p *Poller) refreshTargets(ctx context.Context, next *Snapshot) (bool, erro
 			if prob == 0 {
 				prob = t.DefaultProbE6
 			}
-			tiers, _ := pricing.ComputeThreeTierStrikes(spot, prob, pricing.DefaultTierMoveE6)
+			tiers, strikeErr := pricing.ComputeThreeTierStrikes(spot, prob, pricing.DefaultTierMoveE6)
+			if strikeErr != nil {
+				p.logger.Warn("failed to compute live strikes", "market_id", t.ID, "spot_e6", spot, "prob_yes_e6", prob, "error", strikeErr)
+				if firstErr == nil {
+					firstErr = strikeErr
+				}
+				if i < len(next.Markets) {
+					tiers = next.Markets[i].Tiers
+				}
+			}
 			next.Markets[i] = MarketFeed{
 				ID:                 t.ID,
 				Symbol:             t.Symbol,
@@ -286,9 +302,16 @@ func (p *Poller) refreshTargets(ctx context.Context, next *Snapshot) (bool, erro
 			if prob == 0 {
 				prob = t.DefaultProbE6
 			}
-			tiers, _ := pricing.ComputeThreeTierStrikes(spot, prob, pricing.DefaultTierMoveE6)
+			tiers, strikeErr := pricing.ComputeThreeTierStrikes(spot, prob, pricing.DefaultTierMoveE6)
+			if strikeErr != nil {
+				p.logger.Warn("failed to compute fallback strikes", "market_id", t.ID, "spot_e6", spot, "prob_yes_e6", prob, "error", strikeErr)
+				if firstErr == nil {
+					firstErr = strikeErr
+				}
+			} else {
+				next.Markets[i].Tiers = tiers
+			}
 			next.Markets[i].SpotE6 = spot
-			next.Markets[i].Tiers = tiers
 		}
 	}
 	return anySuccess, firstErr
@@ -350,29 +373,31 @@ func cryptoJitter(span int64) time.Duration {
 // It exits deterministically when ctx is cancelled ([efficient_go-p6-021], [official_go_specs_and_style_guides-p3-001]).
 func (p *Poller) Start(ctx context.Context, wg *sync.WaitGroup) {
 	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		backoff := p.interval
-		for {
-			err := p.PollOnce(ctx)
-			if err == nil {
-				backoff = p.interval
-			} else {
-				backoff *= 2
-				if backoff > p.maxBackoff {
-					backoff = p.maxBackoff
-				}
-			}
-			// Bounded cryptographic jitter (+/- 15%) to avoid synchronized retry storms.
-			wait := backoff + cryptoJitter(int64(backoff)/7)
+	go p.runLoop(ctx, wg)
+}
 
-			timer := time.NewTimer(wait)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
+func (p *Poller) runLoop(ctx context.Context, wg *sync.WaitGroup) {
+	defer wg.Done()
+	backoff := p.interval
+	for {
+		err := p.PollOnce(ctx)
+		if err == nil {
+			backoff = p.interval
+		} else {
+			backoff *= 2
+			if backoff > p.maxBackoff {
+				backoff = p.maxBackoff
 			}
 		}
-	}()
+		// Bounded cryptographic jitter (+/- 15%) to avoid synchronized retry storms.
+		wait := backoff + cryptoJitter(int64(backoff)/7)
+
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
 }

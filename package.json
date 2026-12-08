@@ -1,6 +1,7 @@
 {
   "name": "stance-solana",
   "version": "0.1.0",
+  "license": "MIT",
   "private": true,
   "scripts": {
     "test:anchor": "mocha -r tsx --timeout 180000 tests/stance.ts",

@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"errors"
+	"math"
 	"math/big"
 )
 
@@ -16,9 +17,10 @@ const (
 )
 
 var (
-	ErrInvalidSpot = errors.New("pricing: spot price must be positive")
-	ErrInvalidProb = errors.New("pricing: probability out of (0, 1) bounds")
-	ErrInvalidLev  = errors.New("pricing: leverage must be within [1x, 10x]")
+	ErrInvalidSpot  = errors.New("pricing: spot price must be positive")
+	ErrInvalidProb  = errors.New("pricing: probability out of (0, 1) bounds")
+	ErrInvalidLev   = errors.New("pricing: leverage must be within [1x, 10x]")
+	ErrMathOverflow = errors.New("pricing: uint64 arithmetic overflow")
 )
 
 // Tier represents Alvin Roth's 3-tier strike truncation (Safe / Fair / Aggressive).
@@ -92,19 +94,26 @@ func ComputeThreeTierStrikes(spotE6 uint64, probYesE6 uint64, tierMovesE6 [3]uin
 		// upShift = floor(spot * (1 - p) * delta / 10^12)
 		upNum := new(big.Int).Mul(spotBig, new(big.Int).SetUint64(oneMinusP))
 		upNum.Mul(upNum, new(big.Int).SetUint64(delta))
-		upShift := new(big.Int).Quo(upNum, denom).Uint64()
+		upBig := new(big.Int).Quo(upNum, denom)
+		if !upBig.IsUint64() {
+			return out, ErrMathOverflow
+		}
+		upShift := upBig.Uint64()
+		if spotE6 > math.MaxUint64-upShift {
+			return out, ErrMathOverflow
+		}
 
 		// downShift = floor(spot * p * delta / 10^12)
 		dnNum := new(big.Int).Mul(spotBig, new(big.Int).SetUint64(p))
 		dnNum.Mul(dnNum, new(big.Int).SetUint64(delta))
-		dnShift := new(big.Int).Quo(dnNum, denom).Uint64()
+		dnBig := new(big.Int).Quo(dnNum, denom)
 
 		yesStrike := spotE6 + upShift
 		var noStrike uint64
-		if dnShift >= spotE6 {
+		if !dnBig.IsUint64() || dnBig.Uint64() >= spotE6 {
 			noStrike = 1
 		} else {
-			noStrike = spotE6 - dnShift
+			noStrike = spotE6 - dnBig.Uint64()
 		}
 
 		// Verify weighted expectation: (p * F_YES + (1-p) * F_NO) / 10^6.
@@ -112,6 +121,9 @@ func ComputeThreeTierStrikes(spotE6 uint64, probYesE6 uint64, tierMovesE6 [3]uin
 		wNo := new(big.Int).Mul(new(big.Int).SetUint64(oneMinusP), new(big.Int).SetUint64(noStrike))
 		weighted := new(big.Int).Add(wYes, wNo)
 		weighted.Quo(weighted, new(big.Int).SetUint64(MicroScale))
+		if !weighted.IsUint64() {
+			return out, ErrMathOverflow
+		}
 
 		out[i] = TierQuote{
 			Tier:         Tier(i),
@@ -165,29 +177,49 @@ func ComputeCrowdTilt(primaryPoolE6, counterpartyPoolE6 uint64) CrowdTilt {
 	ct.MatchedE6 = matched
 
 	if primaryPoolE6 > 0 {
-		ct.PrimaryFillBps = mulDivU64(matched, BpsScale, primaryPoolE6)
+		fill, err := mulDivU64(matched, BpsScale, primaryPoolE6)
+		if err == nil {
+			ct.PrimaryFillBps = fill
+		}
 	} else {
 		ct.PrimaryFillBps = BpsScale
 	}
 	if counterpartyPoolE6 > 0 {
-		ct.CounterFillBps = mulDivU64(matched, BpsScale, counterpartyPoolE6)
+		fill, err := mulDivU64(matched, BpsScale, counterpartyPoolE6)
+		if err == nil {
+			ct.CounterFillBps = fill
+		}
 	} else {
 		ct.CounterFillBps = BpsScale
 	}
 
-	total := primaryPoolE6 + counterpartyPoolE6
+	// Use big.Int sum so primaryPoolE6 + counterpartyPoolE6 can never wrap uint64.
+	totalBig := new(big.Int).Add(
+		new(big.Int).SetUint64(primaryPoolE6),
+		new(big.Int).SetUint64(counterpartyPoolE6),
+	)
 	if primaryPoolE6 > counterpartyPoolE6 {
 		ct.ScarceSide = "COUNTERPARTY"
-		diff := primaryPoolE6 - counterpartyPoolE6
-		ct.TiltBonusBps = minU64(5_000, mulDivU64(diff, 5_000, total))
+		ct.TiltBonusBps = tiltBonusFromDiff(primaryPoolE6-counterpartyPoolE6, totalBig)
 	} else if counterpartyPoolE6 > primaryPoolE6 {
 		ct.ScarceSide = "PRIMARY"
-		diff := counterpartyPoolE6 - primaryPoolE6
-		ct.TiltBonusBps = minU64(5_000, mulDivU64(diff, 5_000, total))
+		ct.TiltBonusBps = tiltBonusFromDiff(counterpartyPoolE6-primaryPoolE6, totalBig)
 	} else {
 		ct.ScarceSide = "BALANCED"
 	}
 	return ct
+}
+
+func tiltBonusFromDiff(diff uint64, totalBig *big.Int) uint64 {
+	if diff == 0 || totalBig.Sign() <= 0 {
+		return 0
+	}
+	num := new(big.Int).Mul(new(big.Int).SetUint64(diff), big.NewInt(5_000))
+	bonus := new(big.Int).Quo(num, totalBig)
+	if !bonus.IsUint64() {
+		return 5_000
+	}
+	return minU64(5_000, bonus.Uint64())
 }
 
 // RumorCrashComparison compares a Standard Isolated Perp vs. an armed Stance position
@@ -246,7 +278,14 @@ func SimulatePreNewsRumorCrash(depositE6, leverageBps, mmrBps, rumorDropBps uint
 	}
 
 	// Unliquidated unrealized loss = deposit * leverage * drop.
-	loss := mulDivU64(mulDivU64(depositE6, leverageBps, BpsScale), rumorDropBps, BpsScale)
+	notional, err := mulDivU64(depositE6, leverageBps, BpsScale)
+	if err != nil {
+		return RumorCrashComparison{}, err
+	}
+	loss, err := mulDivU64(notional, rumorDropBps, BpsScale)
+	if err != nil {
+		return RumorCrashComparison{}, err
+	}
 	if loss >= depositE6 {
 		out.StandardPerpLiquidated = true
 		out.StandardPerpEquityE6 = 0
@@ -259,13 +298,16 @@ func SimulatePreNewsRumorCrash(depositE6, leverageBps, mmrBps, rumorDropBps uint
 	return out, nil
 }
 
-func mulDivU64(a, b, denom uint64) uint64 {
-	if denom == 0 {
-		return 0
+func mulDivU64(a, b, denom uint64) (uint64, error) {
+	if denom == 0 || a == 0 || b == 0 {
+		return 0, nil
 	}
 	res := new(big.Int).Mul(new(big.Int).SetUint64(a), new(big.Int).SetUint64(b))
 	res.Quo(res, new(big.Int).SetUint64(denom))
-	return res.Uint64()
+	if !res.IsUint64() {
+		return 0, ErrMathOverflow
+	}
+	return res.Uint64(), nil
 }
 
 func minU64(a, b uint64) uint64 {

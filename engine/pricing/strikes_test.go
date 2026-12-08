@@ -1,6 +1,8 @@
 package pricing
 
 import (
+	"errors"
+	"math"
 	"math/rand"
 	"testing"
 )
@@ -75,5 +77,38 @@ func TestCrowdTiltAndRumorCrashMath(t *testing.T) {
 	}
 	if !cmp8x.StandardPerpLiquidated || cmp8x.StanceLiquidated || cmp8x.StanceEquityE6 != 500_000_000 {
 		t.Fatalf("unexpected 8x crash comparison: %+v", cmp8x)
+	}
+}
+
+func TestAdversarialMaxUint64Guards(t *testing.T) {
+	t.Parallel()
+
+	// 1. spotE6 + upShift overflow in ComputeThreeTierStrikes must return ErrMathOverflow.
+	if _, err := ComputeThreeTierStrikes(math.MaxUint64, 500_000, DefaultTierMoveE6); !errors.Is(err, ErrMathOverflow) {
+		t.Fatalf("expected ErrMathOverflow for MaxUint64 spot, got %v", err)
+	}
+
+	// 2. primaryPoolE6 + counterpartyPoolE6 must never wrap to 0 in ComputeCrowdTilt.
+	bal := ComputeCrowdTilt(math.MaxUint64, math.MaxUint64)
+	if bal.ScarceSide != "BALANCED" || bal.PrimaryFillBps != BpsScale || bal.CounterFillBps != BpsScale || bal.TiltBonusBps != 0 {
+		t.Fatalf("unexpected MaxUint64 balanced crowd tilt: %+v", bal)
+	}
+	skewPrimary := ComputeCrowdTilt(math.MaxUint64, 1<<63)
+	if skewPrimary.ScarceSide != "COUNTERPARTY" || skewPrimary.TiltBonusBps == 0 || skewPrimary.TiltBonusBps > 5_000 {
+		t.Fatalf("unexpected MaxUint64 counterparty-scarce tilt: %+v", skewPrimary)
+	}
+	skewCounter := ComputeCrowdTilt(1<<63, math.MaxUint64)
+	if skewCounter.ScarceSide != "PRIMARY" || skewCounter.TiltBonusBps == 0 || skewCounter.TiltBonusBps > 5_000 {
+		t.Fatalf("unexpected MaxUint64 primary-scarce tilt: %+v", skewCounter)
+	}
+
+	// 3. Unliquidated rumor crash with MaxUint64 deposit * leverage must return ErrMathOverflow.
+	if _, err := SimulatePreNewsRumorCrash(math.MaxUint64, 50_000, 400, 1_000); !errors.Is(err, ErrMathOverflow) {
+		t.Fatalf("expected ErrMathOverflow for MaxUint64 rumor crash, got %v", err)
+	}
+
+	// 4. mulDivU64 truncation guard must reject results > MaxUint64.
+	if _, err := mulDivU64(math.MaxUint64, 2, 1); !errors.Is(err, ErrMathOverflow) {
+		t.Fatalf("expected ErrMathOverflow from mulDivU64, got %v", err)
 	}
 }

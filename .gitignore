@@ -1,7 +1,5 @@
 # Internal research / planning artifacts (kept local, excluded from public hackathon repo)
 research/reactor/
-.brain_contract.json
-.brain_contract.lock
 stage0_seed.json
 HACKATHON_SCHEDULE.json
 

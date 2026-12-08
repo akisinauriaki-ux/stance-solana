@@ -8,7 +8,7 @@ pub const POSITION_SEED: &[u8] = b"stance_pos";
 pub const MIN_EXPIRY_GRACE_SEC: i64 = 300;
 pub const MAX_EXPIRY_GRACE_SEC: i64 = 30 * 86_400;
 
-/// Monotonic market transition system ([sa:wayne_logic_for_programmers:patterns:39]):
+/// Monotonic market transition system (Hillel Wayne, Logic for Programmers):
 ///   Open -> ActivatedYes | ActivatedNo -> Settled
 ///   Open | ActivatedYes | ActivatedNo  -> ExpiredRefund (permissionless escape hatch after grace)
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]

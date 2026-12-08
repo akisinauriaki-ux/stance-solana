@@ -12,7 +12,7 @@
 - **Live App URL:** `https://akisinauriaki-ux.github.io/stance-solana/`
 - **GitHub Repository:** `https://github.com/akisinauriaki-ux/stance-solana`
 - **Solana Devnet Program ID:** `7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5` ([Solana Explorer](https://explorer.solana.com/address/7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5?cluster=devnet))
-- **Demo Video File:** `Stance_Demo_Final.mp4` (`< 3 min`, 1080p with synchronized subtitles + `.vtt`)
+- **Demo Video URL:** `https://youtu.be/vCgLvKdmvjI` (`< 3 min`, 1080p with synchronized burned-in subtitles + `.vtt`)
 
 ---
 
@@ -51,4 +51,4 @@ Why Stance requires **`EwanSpark/pmAMM`** (`EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2
 - [x] Public GitHub repo (`https://github.com/akisinauriaki-ux/stance-solana`) synced with `main` + `gh-pages`, clean `.gitignore`, MIT `LICENSE`
 - [x] Solana Devnet Program `7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5` upgraded & verified with 24+ confirmed multi-wallet TXs in `docs/DEVNET_DEPLOYMENTS.md`
 - [x] Rust (`9/9` tests, `0` Clippy warnings), Go (`5/5` `-race`, `0` gosec, `0` staticcheck, 10k-run proof, fuzzers), Frontend (`tsc` + `vite build`) all green
-- [ ] Upload `< 3 min` `Stance_Demo_Final.mp4` (YouTube Unlisted / Loom / Portal) & paste URL on `https://hackathons.solana.com` before Tue Dec 8 `19:00` Tbilisi
+- [x] Upload `< 3 min` `Stance_Demo_Final.mp4` (`https://youtu.be/vCgLvKdmvjI`) & paste URL on `https://hackathons.solana.com` before Tue Dec 8 `19:00` Tbilisi

@@ -3,10 +3,12 @@
 > **Unlike standard Solana perps that liquidate you on fake pre-news rumors, Stance locks one USDC deposit across mutually exclusive `YES` and `NO` event branches powered zero-CPI by live `EwanSpark/pmAMM` and settled permissionlessly by Pyth `PriceUpdateV2` — 0% pre-news drawdown, 2× capital reuse, and 100% auto-refund on the dead branch.**
 
 [![Live Demo](https://img.shields.io/badge/Live_Cockpit-GitHub_Pages-14b8a6?style=for-the-badge)](https://akisinauriaki-ux.github.io/stance-solana/)
+[![Demo Video](https://img.shields.io/badge/Demo_Video-YouTube_(2:55)-ef4444?style=for-the-badge)](https://youtu.be/vCgLvKdmvjI)
 [![Devnet Program](https://img.shields.io/badge/Solana_Devnet-7kJ7B9Z...jED5-3b82f6?style=for-the-badge)](https://explorer.solana.com/address/7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5?cluster=devnet)
 [![Bad Debt](https://img.shields.io/badge/Max_Vault_Bad_Debt-$0.000000-10b981?style=for-the-badge)](docs/DEVNET_DEPLOYMENTS.md)
 
 - **Live Hosted Cockpit:** https://akisinauriaki-ux.github.io/stance-solana/
+- **Demo Video (< 3 min):** https://youtu.be/vCgLvKdmvjI
 - **Solana Devnet Program (`sBPF v3`):** [`7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5`](https://explorer.solana.com/address/7kJ7B9ZmHsFJGurWWHBbXdY4JRpR9UAPZrXHQigjED5?cluster=devnet) (Slot `530208042`)
 - **Live `EwanSpark/pmAMM` Integration:** [`EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV`](https://explorer.solana.com/address/EvWE8LGzzyZRDASKLnLBy9qZRuL8iaJYiPf2mRZh75yV?cluster=devnet)
 - **Live Pyth Receiver Settlement:** [`rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ`](https://explorer.solana.com/address/rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ?cluster=devnet)
